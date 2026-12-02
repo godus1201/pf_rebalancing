@@ -5,7 +5,7 @@ GitHub Pages용 정적 사이트 생성 (GitHub Actions에서 실행)
 
 - index.html : 리포트 화면 (Pages 모드: 1분마다 data.json을 확인해 바뀌면 화면 갱신)
 - data.json  : 현재가 · 보유수량 · 예수금 등 화면 데이터
-KIS 앱키는 환경변수(KIS_APP_KEY, KIS_APP_SECRET, KIS_ENVIRONMENT)로 받는다.
+KIS 앱키는 환경변수로 받는다 (KIS_ENVIRONMENT="모의투자" + KIS_APP_KEY_VTS / KIS_APP_SECRET_VTS).
 """
 from __future__ import annotations
 

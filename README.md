@@ -2,7 +2,7 @@
 
 한국투자증권 API(`kis_utils`)로 현재가를 받아 목표 비중 대비 실제 비중 · 이격률 · 매매수량 · 매매금액을 계산하고 차트로 보여 줍니다.
 
-- 이격률 > +20% → 빨강 (매수), 이격률 < −20% → 파랑 (매도)
+- 이격률 < −20% → 빨강 (매수: 목표보다 적게 보유), 이격률 > +20% → 파랑 (매도: 목표보다 많이 보유)
 - 정렬: 이격률(낮은순 ↔ 높은순), 종목명(ㄱ→ㅎ)
 - 예수금 포함 계산: 총평가액 = 종목 평가액 합 + 예수금
 
@@ -12,7 +12,7 @@
 |---|---|
 | 평가액 | 보유수량 × 현재가 |
 | 실제 비중 | 평가액 ÷ 총평가액 |
-| 이격률 | (목표비중 − 실제비중) ÷ 실제비중 |
+| 이격률 | (실제비중 − 목표비중) ÷ 목표비중 |
 | 매매금액 | (목표비중 − 실제비중) × 총평가액 |
 | 매매수량 | 매매금액 ÷ 현재가 |
 
@@ -37,8 +37,8 @@ CASH,예수금,0,5000000
 처음 한 번 설정:
 
 1. **Settings → Secrets and variables → Actions → New repository secret**
-   - `KIS_APP_KEY` : 한국투자증권 실전투자 앱키
-   - `KIS_APP_SECRET` : 앱시크릿
+   - `KIS_APP_KEY_VTS` : 한국투자증권 **모의투자** 앱키
+   - `KIS_APP_SECRET_VTS` : 모의투자 앱시크릿
    (시세 조회만 하므로 계좌번호는 필요 없습니다)
 2. **Settings → Pages → Build and deployment → Source: GitHub Actions**
 3. **Actions → 포트폴리오 페이지 갱신 → Run workflow** 로 첫 실행
@@ -53,7 +53,7 @@ CASH,예수금,0,5000000
 ## 내 컴퓨터에서 실행
 
 ```bash
-pip install -r requirements.txt          # .env 에 KIS_APP_KEY / KIS_APP_SECRET 설정
+pip install -r requirements.txt          # .env 에 KIS_ENVIRONMENT="모의투자", KIS_APP_KEY_VTS / KIS_APP_SECRET_VTS 설정
 python portfolio_live.py                 # http://localhost:8765/ 실시간 갱신 + 화면 수정 시 CSV 저장
 python portfolio.py                      # 한 번 조회해서 portfolio.html 생성
 ```

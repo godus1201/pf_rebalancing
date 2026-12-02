@@ -24,16 +24,16 @@ jobs:
     timeout-minutes: 10
     env:
       TZ: Asia/Seoul
-      KIS_ENVIRONMENT: 실전투자
-      KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
-      KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+      KIS_ENVIRONMENT: 모의투자
+      KIS_APP_KEY_VTS: ${{ secrets.KIS_APP_KEY_VTS }}
+      KIS_APP_SECRET_VTS: ${{ secrets.KIS_APP_SECRET_VTS }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: KIS 앱키 확인
+      - name: KIS 앱키 확인 (모의투자)
         run: |
-          if [ -z "$KIS_APP_KEY" ] || [ -z "$KIS_APP_SECRET" ]; then
-            echo "::error::Settings → Secrets and variables → Actions 에 KIS_APP_KEY, KIS_APP_SECRET 을 등록하세요."
+          if [ -z "$KIS_APP_KEY_VTS" ] || [ -z "$KIS_APP_SECRET_VTS" ]; then
+            echo "::error::Settings → Secrets and variables → Actions 에 KIS_APP_KEY_VTS, KIS_APP_SECRET_VTS (모의투자 앱키) 를 등록하세요."
             exit 1
           fi
 
@@ -45,12 +45,13 @@ jobs:
       - run: pip install -r requirements.txt
 
       # KIS 접근 토큰(24시간 유효)을 실행마다 새로 발급하지 않도록 이전 토큰 재사용
+      # (실전투자 토큰과 섞이지 않도록 모의투자 전용 키 사용)
       - name: KIS 접근 토큰 캐시
         uses: actions/cache@v4
         with:
           path: ~/.access_token
-          key: kis-token-${{ github.run_id }}
-          restore-keys: kis-token-
+          key: kis-token-vts-${{ github.run_id }}
+          restore-keys: kis-token-vts-
 
       - name: 시세 조회 및 페이지 생성
         run: python build_site.py --out _site

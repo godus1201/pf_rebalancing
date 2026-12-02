@@ -183,7 +183,7 @@ const nf2 = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFr
 const won = v => nf0.format(Math.round(v));
 const signedWon = v => { const r = Math.round(v); return r === 0 ? "0" : (r > 0 ? "+" : "") + won(r); };
 const pct = v => nf2.format(v) + "%";
-const signedPct = v => v == null ? "신규" : (v > 0 ? "+" : "") + nf2.format(v) + "%";
+const signedPct = v => v == null ? "목표 0" : (v > 0 ? "+" : "") + nf2.format(v) + "%";
 const qty2 = v => (v > 0 ? "+" : "") + nf2.format(v);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const SIG = { buy: "매수", sell: "매도", hold: "유지" };
@@ -209,7 +209,7 @@ let moved = {};            // code -> "up" | "down"  (이번 갱신에서 바뀐
 
 function sorted() {
   const m = state.dir === "asc" ? 1 : -1;
-  const devVal = r => r.dev == null ? Infinity : r.dev;   // 신규 편입은 최상위 매수
+  const devVal = r => r.dev == null ? Infinity : r.dev;   // 목표 0(편출)은 최상위 매도
   return [...rows].sort((a, b) => {
     if (state.key === "name") return m * a.name.localeCompare(b.name, "ko");
     const d = devVal(a) - devVal(b);
@@ -229,7 +229,7 @@ function computeScales() {
   const wMaxRaw = Math.max(...rows.map(r => Math.max(r.target, r.actual)));
   wStep = niceStep(wMaxRaw * 1.08, 4);
   wMax = Math.ceil(wMaxRaw * 1.08 / wStep) * wStep;
-  // 이격률 축: 하한은 -100%(실제비중이 아무리 커도 그 아래로는 안 감), 상한은 무한대 →
+  // 이격률 축: 하한은 -100%(보유 0), 상한은 무한대 →
   // ±DEV_CAP 으로 잘라 ±기준선이 묻히지 않게 하고, 넘치는 값은 막대 끝에 ▶ 로 표시
   const DEV_CAP = Math.max(100, T * 2);
   const devAbs = Math.min(DEV_CAP, Math.max(T * 1.5, ...rows.filter(r => r.dev != null).map(r => Math.abs(r.dev))));
@@ -248,11 +248,11 @@ function derive(d) {
   for (const r of list) {
     const a = total > 0 ? r.value / total : 0, t = r.target / 100;
     r.actual = a * 100;
-    r.dev = a > 0 ? (t - a) / a * 100 : null;          // 보유 0 → 신규
+    r.dev = t > 0 ? (a - t) / t * 100 : null;          // 이격률 = (실제 − 목표) / 목표 · 목표 0 → 정의 안 됨
     r.tradeAmt = (t - a) * total;
     r.tradeQty = r.price ? r.tradeAmt / r.price : 0;
-    r.signal = r.dev == null ? (r.target > 0 ? "buy" : "hold")
-             : r.dev > T ? "buy" : r.dev < -T ? "sell" : "hold";
+    r.signal = r.dev == null ? (a > 0 ? "sell" : "hold")   // 목표 0인데 보유 중 → 전량 매도
+             : r.dev > T ? "sell" : r.dev < -T ? "buy" : "hold";
   }
   cash.actual = total > 0 ? cash.amount / total * 100 : 0;
   cash.tradeAmt = (cash.target - cash.actual) / 100 * total;
@@ -308,13 +308,13 @@ function renderHeader() {
   document.getElementById("tiles").innerHTML = `
     <div class="tile"><div class="label">총 평가액 (예수금 ${won(model.cash.amount)}원 포함)</div><div class="value num">${won(model.total)}<small> 원</small></div></div>
     <div class="tile"><div class="label">종목 수</div><div class="value num">${rows.length}</div></div>
-    <div class="tile"><div class="label">▲ 매수 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
-    <div class="tile"><div class="label">▼ 매도 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
+    <div class="tile"><div class="label">▲ 매수 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
+    <div class="tile"><div class="label">▼ 매도 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
   document.getElementById("chartSub").textContent =
-    `막대 = 실제 비중, 검은 선 = 목표 비중 · 이격률 = (목표 − 실제) / 실제, 점선 = ±${T}%`;
+    `막대 = 실제 비중, 검은 선 = 목표 비중 · 이격률 = (실제 − 목표) / 목표, 점선 = ±${T}%`;
   document.getElementById("legend").innerHTML = `
-    <span><i class="sw" style="background:var(--buy)"></i>매수 (이격률 &gt; +${T}%)</span>
-    <span><i class="sw" style="background:var(--sell)"></i>매도 (이격률 &lt; −${T}%)</span>
+    <span><i class="sw" style="background:var(--buy)"></i>매수 (이격률 &lt; −${T}%)</span>
+    <span><i class="sw" style="background:var(--sell)"></i>매도 (이격률 &gt; +${T}%)</span>
     <span><i class="sw" style="background:var(--hold)"></i>유지</span>
     <span><i class="sw-tick"></i>목표 비중</span>`;
 }
@@ -346,9 +346,9 @@ function renderChart(list) {
     const wTick = `<i class="tick" style="left:${wx(r.target)}%"></i>`;
     // deviation diverging bar
     let dBar, dLab = "";
-    if (r.dev == null) {
-      dBar = `<i class="bar pos buy" style="left:50%;width:50%"></i>`;
-      dLab = `<span class="dlabel" style="right:2px;color:#fff;padding-right:4px">신규</span>`;
+    if (r.dev == null) {      // 목표 0
+      dBar = sig === "sell" ? `<i class="bar pos sell" style="left:50%;width:50%"></i>` : "";
+      dLab = sig === "sell" ? `<span class="dlabel" style="right:2px;color:#fff;padding-right:4px">목표 0</span>` : "";
     } else {
       const x = dx(r.dev), neg = r.dev < 0;
       dBar = `<i class="bar ${neg ? "neg" : "pos"} ${sig}" style="left:${neg ? x : 50}%;width:${Math.abs(x - 50)}%"></i>`;

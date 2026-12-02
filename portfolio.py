@@ -14,7 +14,7 @@ portfolio.csv(종목코드, 종목명, 목표비중, 보유수량)를 읽어 kis
 계산식 (총평가액 = 종목 평가액 합 + 예수금)
     평가액   = 보유수량 * 현재가
     실제비중 = 평가액 / 총평가액
-    이격률   = (목표비중 - 실제비중) / 실제비중
+    이격률   = (실제비중 - 목표비중) / 목표비중   (+ 초과 보유 → 매도, − 부족 → 매수)
     매매금액 = (목표비중 - 실제비중) * 총평가액
     매매수량 = 매매금액 / 현재가
 """
@@ -265,20 +265,21 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
     target = df["목표비중"] / 100
     actual = df["평가액"] / total
     df["실제비중"] = actual * 100
-    # 보유수량 0(신규 편입)인 경우 이격률은 정의되지 않으므로 NaN → 리포트에서 '신규'로 표시
-    df["이격률"] = ((target - actual) / actual.where(actual > 0)) * 100
+    # 목표비중 0(편출 대상)인 경우 이격률은 정의되지 않으므로 NaN
+    df["이격률"] = ((actual - target) / target.where(target > 0)) * 100
     df["매매금액"] = (target - actual) * total
     df["매매수량"] = df["매매금액"] / df["현재가"]
     return df, total
 
 
-def signal(dev: float, target: float, threshold: float) -> str:
-    if math.isnan(dev):
-        return "buy" if target > 0 else "hold"
+def signal(dev: float, actual: float, threshold: float) -> str:
+    """이격률 = (실제 - 목표) / 목표 → 기준보다 많이 보유하면 매도, 적게 보유하면 매수"""
+    if math.isnan(dev):                      # 목표 0: 보유 중이면 전량 매도
+        return "sell" if actual > 0 else "hold"
     if dev > threshold:
-        return "buy"
-    if dev < -threshold:
         return "sell"
+    if dev < -threshold:
+        return "buy"
     return "hold"
 
 
@@ -308,7 +309,7 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
             "qty": _num(r.보유수량),
             "price": _num(r.현재가),
             "value": _num(r.평가액),
-            "signal": signal(r.이격률, r.목표비중, threshold),
+            "signal": signal(r.이격률, r.실제비중, threshold),
         })
     return {
         "name": name,
@@ -340,8 +341,8 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
     header = f"{'':2}{'목표':>7}{'실제':>8}{'이격률':>9}{'매매수량':>10}{'매매금액':>13}  {'현재가':>10}{'평가액':>13}  종목명"
     print(header)
     for r in view.itertuples(index=False):
-        mark = {"buy": "▲", "sell": "▼"}.get(signal(r.이격률, r.목표비중, threshold), " ")
-        dev = "신규" if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
+        mark = {"buy": "▲", "sell": "▼"}.get(signal(r.이격률, r.실제비중, threshold), " ")
+        dev = "목표0" if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
         print(f"{mark:2}{r.목표비중:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
               f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}")
     print(f"{'':2}{cash['목표비중']:>6.2f}%{cash['실제비중']:>7.2f}%{'':>9}{'':>10}"
