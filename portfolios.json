@@ -6,5 +6,6 @@
   {"id": "kis-irp", "name": "한국투자 IRP", "csv": "portfolios/kis-irp.csv"},
   {"id": "kis-cma", "name": "한국투자 CMA", "csv": "portfolios/kis-cma.csv"},
   {"id": "namu-irp", "name": "나무증권 IRP", "csv": "portfolios/namu-irp.csv"},
-  {"id": "samsung-isa", "name": "삼성증권 ISA", "csv": "portfolios/samsung-isa.csv"}
+  {"id": "samsung-isa", "name": "삼성증권 ISA", "csv": "portfolios/samsung-isa.csv"},
+  {"id": "shinhan-cma", "name": "신한투자 CMA", "csv": "portfolios/shinhan-cma.csv"}
 ]
