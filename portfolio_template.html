@@ -113,6 +113,14 @@
   .save.ok { color: #0aac23; } .save.err { color: var(--buy); } .save.busy, .save.local { color: var(--ink-2); }
   @media (prefers-color-scheme: dark) { .save.ok { color: #53c556; } }
 
+  /* 포트폴리오 탭 · 묶음 표시 */
+  .pf-nav { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 14px; }
+  .pf-nav a { color: var(--ink-2); text-decoration: none; font-size: 13px; padding: 6px 12px; border-radius: 6px; }
+  .pf-nav a:hover { color: var(--ink); }
+  .pf-nav a[aria-current="page"] { background: var(--page); color: var(--ink); font-weight: 600; }
+  .grp { flex: none; font-size: 11px; color: var(--ink-2); border: 1px solid var(--axis); border-radius: 4px; padding: 0 5px; margin-left: 4px; font-weight: 400; }
+  #groupNote { margin: 2px 0 10px; }
+
   /* tooltip */
   #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink);
          border: 1px solid var(--grid); border-radius: 8px; padding: 10px 12px; font-size: 12px;
@@ -141,6 +149,7 @@
 </head>
 <body>
 <main>
+  <nav class="pf-nav seg" id="pfNav" aria-label="포트폴리오" hidden></nav>
   <h1><span id="pfName"></span> <span class="h1-sub">포트폴리오 리밸런싱</span></h1>
   <div class="sub"><span id="meta"></span><span class="live" id="live" hidden><i class="dot"></i><span id="liveText"></span></span></div>
 
@@ -158,6 +167,7 @@
     <h2>비중과 이격률</h2>
     <div class="sub" id="chartSub"></div>
     <div class="legend" id="legend"></div>
+    <div class="sub" id="groupNote" hidden></div>
     <div class="chart" id="chart"></div>
   </section>
 
@@ -189,17 +199,20 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const SIG = { buy: "매수", sell: "매도", hold: "유지" };
 
 // ── state ───────────────────────────────────────────────────
-const state = { key: "dev", dir: "asc" };   // 기본: 이격률 낮은순
+const state = { key: "dev", dir: "desc" };   // 기본: 이격률 높은순
 
-// 이격률: 누를 때마다 낮은순 ↔ 높은순 (다른 정렬에서 넘어오면 낮은순부터) · 종목명: 항상 ㄱ→ㅎ
+// 이격률: 누를 때마다 높은순 ↔ 낮은순 (다른 정렬에서 넘어오면 높은순부터) · 종목명: 항상 ㄱ→ㅎ
 function sortBy(key) {
-  if (key === "dev") state.dir = state.key === "dev" && state.dir === "asc" ? "desc" : "asc";
+  if (key === "dev") state.dir = state.key === "dev" && state.dir === "desc" ? "asc" : "desc";
   else state.dir = "asc";
   state.key = key;
   render();
 }
 let rows = [], T = 20;
-let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, total: 0, stockTotal: 0 };
+let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, total: 0, stockTotal: 0, groups: {} };
+// 묶음은 매매를 한 번만 세도록 (묶음마다 첫 종목만 남김)
+const onePerGroup = list => { const seen = new Set(); return list.filter(r => !r.group || (!seen.has(r.group) && seen.add(r.group))); };
+const grpChip = r => r.group ? `<span class="grp" title="${esc(r.group)} 묶음: ${esc(model.groups[r.group].names.join(" + "))} 합계 목표 ${pct(model.groups[r.group].target)}">${esc(r.group)} 묶음</span>` : "";
 let serverData = null;                    // 서버(또는 파일)에서 받은 원본
 const pending = { qty: {}, cash: null };  // 저장 요청 후 서버 반영 전까지 화면에 유지할 수정값
 let tableDirty = false;                   // 입력 중이라 표 다시 그리기를 미룬 상태
@@ -241,22 +254,36 @@ function computeScales() {
 function derive(d) {
   const cash = { name: (d.cash && d.cash.name) || "예수금",
                  amount: (d.cash && d.cash.amount) || 0, target: (d.cash && d.cash.target) || 0 };
-  const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.target, qty: r.qty, price: r.price }));
+  const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.target, qty: r.qty, price: r.price,
+                                   group: r.group || null }));
   list.forEach(r => { r.value = r.qty * r.price; });
   const stockTotal = list.reduce((s, r) => s + r.value, 0);
   const total = stockTotal + cash.amount;
+  // 묶음: 같은 묶음 종목들의 목표 · 실제 비중 합계
+  const groups = {};
   for (const r of list) {
-    const a = total > 0 ? r.value / total : 0, t = r.target / 100;
-    r.actual = a * 100;
-    r.dev = t > 0 ? (a - t) / t * 100 : null;          // 이격률 = (실제 − 목표) / 목표 · 목표 0 → 정의 안 됨
-    r.tradeAmt = (t - a) * total;
+    r.actual = total > 0 ? r.value / total * 100 : 0;
+    r.baseTarget = r.target;                            // CSV 목표비중
+    if (!r.group) continue;
+    const g = groups[r.group] || (groups[r.group] = { target: 0, actual: 0, names: [] });
+    g.target += r.target; g.actual += r.actual; g.names.push(r.name);
+  }
+  for (const r of list) {
+    const g = r.group ? groups[r.group] : null;
+    const a = r.actual / 100;
+    // 묶음 종목: 이격률 · 매매금액은 묶음 합계 기준, 목표는 "이 종목으로만 맞출 때"(묶음 목표 − 나머지 종목 실제)
+    const t = g ? Math.max(0, g.target - (g.actual - r.actual)) / 100 : r.target / 100;
+    const tSum = g ? g.target / 100 : t, aSum = g ? g.actual / 100 : a;
+    r.target = t * 100;
+    r.dev = tSum > 0 ? (aSum - tSum) / tSum * 100 : null;   // 이격률 = (실제 − 목표) / 목표 · 목표 0 → 정의 안 됨
+    r.tradeAmt = (tSum - aSum) * total;
     r.tradeQty = r.price ? r.tradeAmt / r.price : 0;
-    r.signal = r.dev == null ? (a > 0 ? "sell" : "hold")   // 목표 0인데 보유 중 → 전량 매도
+    r.signal = r.dev == null ? (aSum > 0 ? "sell" : "hold")   // 목표 0인데 보유 중 → 전량 매도
              : r.dev > T ? "sell" : r.dev < -T ? "buy" : "hold";
   }
   cash.actual = total > 0 ? cash.amount / total * 100 : 0;
   cash.tradeAmt = (cash.target - cash.actual) / 100 * total;
-  return { rows: list, cash, total, stockTotal };
+  return { rows: list, cash, total, stockTotal, groups };
 }
 
 function applyPending(d) {
@@ -302,9 +329,22 @@ function renderHeader() {
   document.title = `${name} · 포트폴리오 리밸런싱`;
   document.getElementById("meta").textContent =
     `${DATA.asOf} 시세 기준 · 한국투자증권 현재가 · ${DATA.source}`;
-  const n = s => rows.filter(r => r.signal === s).length;
-  const buyAmt = rows.filter(r => r.signal === "buy").reduce((s, r) => s + r.tradeAmt, 0);
-  const sellAmt = rows.filter(r => r.signal === "sell").reduce((s, r) => s + r.tradeAmt, 0);
+  const trades = onePerGroup(rows);
+  const n = s => trades.filter(r => r.signal === s).length;
+  const buyAmt = trades.filter(r => r.signal === "buy").reduce((s, r) => s + r.tradeAmt, 0);
+  const sellAmt = trades.filter(r => r.signal === "sell").reduce((s, r) => s + r.tradeAmt, 0);
+  const tabs = DATA.portfolios || [];
+  const nav = document.getElementById("pfNav");
+  nav.hidden = !(PAGES && tabs.length > 1);
+  if (!nav.hidden) nav.innerHTML = tabs.map(p =>
+    `<a href="../${encodeURIComponent(p.id)}/"${p.id === DATA.id ? ' aria-current="page"' : ""}>${esc(p.name)}</a>`).join("");
+  const gNames = Object.keys(model.groups);
+  const note = document.getElementById("groupNote");
+  note.hidden = !gNames.length;
+  note.textContent = gNames.map(k => {
+    const g = model.groups[k];
+    return `${k} 묶음(${g.names.join(" + ")}): 합계 목표 ${pct(g.target)} · 실제 ${pct(g.actual)}`;
+  }).join(" / ") + (gNames.length ? " — 이격률 · 매매금액은 묶음 합계 기준, 매매는 어느 종목으로 해도 됩니다 (각 행의 목표 비중 · 매매수량 = 그 종목으로만 맞출 때)" : "");
   document.getElementById("tiles").innerHTML = `
     <div class="tile"><div class="label">총 평가액 (예수금 ${won(model.cash.amount)}원 포함)</div><div class="value num">${won(model.total)}<small> 원</small></div></div>
     <div class="tile"><div class="label">종목 수</div><div class="value num">${rows.length}</div></div>
@@ -366,7 +406,7 @@ function renderChart(list) {
     const badge = sig === "hold" ? "" : `<span class="badge ${sig}">${sig === "buy" ? "▲ 매수" : "▼ 매도"}</span>`;
     html += `
       <div class="row ${sig}" data-i="${rows.indexOf(r)}">
-        <div class="name"><span class="t" title="${esc(r.name)}">${esc(r.name)}</span>${badge}</div>
+        <div class="name"><span class="t" title="${esc(r.name)}">${esc(r.name)}</span>${grpChip(r)}${badge}</div>
         <div><div class="track">${wGrid}${wBar}${wTick}</div></div>
         <div><div class="track">${dGrid}${dBar}${dLab}</div></div>
         <div class="amt num c-amt${moved[r.code] ? " flash-" + moved[r.code] : ""}">${signedWon(r.tradeAmt)}</div>
@@ -382,7 +422,7 @@ const COLS = [
   { k: "dev", h: "이격률", f: r => signedPct(r.dev), cls: "dev", sort: "dev" },
   { k: "tradeQty", h: "매매(수량)", f: r => qty2(r.tradeQty) },
   { k: "tradeAmt", h: "매매(금액)", f: r => signedWon(r.tradeAmt) },
-  { k: "name", h: "종목명", f: r => `${esc(r.name)} <span class="sub">${esc(r.code)}</span>`, cls: "l", sort: "name" },
+  { k: "name", h: "종목명", f: r => `${esc(r.name)} <span class="sub">${esc(r.code)}</span>${grpChip(r)}`, cls: "l", sort: "name" },
   { k: "qty", h: "보유수량", f: r => editBox("qty", r.code, r.qty, r.code in pending.qty) },
   { k: "price", h: "현재가", f: r => won(r.price) + (moved[r.code] ? `<span class="mv ${moved[r.code]}">${moved[r.code] === "up" ? "▲" : "▼"}</span>` : ""), flash: true },
   { k: "value", h: "평가액", f: r => won(r.value), flash: true },
@@ -415,8 +455,8 @@ function renderTable(list) {
       <td class="num">${signedWon(c.tradeAmt)}</td><td class="l">${esc(c.name)} <span class="sub">원</span></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
     <tr class="total">
-      <td class="num">${pct(sum("target") + c.target)}</td><td class="num">${pct(sum("actual") + c.actual)}</td><td></td><td></td>
-      <td class="num">${signedWon(sum("tradeAmt") + c.tradeAmt)}</td><td class="l">합계</td><td></td><td></td>
+      <td class="num">${pct(sum("baseTarget") + c.target)}</td><td class="num">${pct(sum("actual") + c.actual)}</td><td></td><td></td>
+      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0) + c.tradeAmt)}</td><td class="l">합계</td><td></td><td></td>
       <td class="num">${won(model.total)}</td></tr></tfoot>`;
   const tbl = document.getElementById("tbl");
   tbl.innerHTML = head + body + foot;
@@ -431,6 +471,7 @@ function showTip(r, ev) {
   const kv = (k, v) => `<div class="kv"><span>${k}</span><span class="num">${v}</span></div>`;
   tip.innerHTML = `<b>${esc(r.name)} <span class="sub">${esc(r.code)}</span></b>` +
     kv("신호", SIG[r.signal]) + kv("목표 / 실제 비중", `${pct(r.target)} / ${pct(r.actual)}`) +
+    (r.group ? kv(`${esc(r.group)} 묶음 목표 / 실제`, `${pct(model.groups[r.group].target)} / ${pct(model.groups[r.group].actual)}`) : "") +
     kv("이격률", signedPct(r.dev)) + kv("매매수량", qty2(r.tradeQty) + "주") +
     kv("매매금액", signedWon(r.tradeAmt) + "원") + kv("보유수량", nf0.format(r.qty) + "주") +
     kv("현재가", won(r.price) + "원") + kv("평가액", won(r.value) + "원");
@@ -465,7 +506,7 @@ function render() {
     const on = b.dataset.key === state.key;
     b.setAttribute("aria-pressed", on);
     b.textContent = b.dataset.key === "dev"
-      ? (on && state.dir === "desc" ? "이격률 높은순 ▼" : "이격률 낮은순 ▲")
+      ? (!on || state.dir === "desc" ? "이격률 높은순 ▼" : "이격률 낮은순 ▲")
       : "종목명 ㄱ→ㅎ";
   });
   renderChart(list);
@@ -514,12 +555,12 @@ function loadLocal() {
 document.getElementById("resetLocal").addEventListener("click", () => {
   pending.qty = {}; pending.cash = null;
   tableDirty = true; refresh();
-  setSave("ok", "portfolio.csv 값으로 되돌렸습니다");
+  setSave("ok", `${DATA.source} 값으로 되돌렸습니다`);
 });
 
 async function save(body) {
   if (PAGES) {
-    setSave("local", "이 브라우저에만 저장됨 · 모두에게 반영하려면 GitHub의 portfolio.csv 수정");
+    setSave("local", `이 브라우저에만 저장됨 · 모두에게 반영하려면 GitHub의 portfolios/${DATA.source} 수정`);
     return;
   }
   if (!LIVE) { setSave("local", "파일로 열려 있어 화면에서만 계산됩니다 (저장하려면 portfolio_live.py 로 여세요)"); return; }
@@ -534,7 +575,7 @@ async function save(body) {
     for (const [code, v] of Object.entries(body.qty || {})) if (pending.qty[code] === v) delete pending.qty[code];
     tableDirty = true;
     refresh();
-    setSave("ok", `${j.savedAt} 저장됨 (portfolio.csv)`);
+    setSave("ok", `${j.savedAt} 저장됨 (${DATA.source})`);
   } catch (e) {
     if (body.cash != null) pending.cash = null;          // 실패 → 서버 값으로 되돌림
     for (const code in (body.qty || {})) delete pending.qty[code];

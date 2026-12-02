@@ -1,9 +1,10 @@
-# 포트폴리오 리밸런싱 (미래에셋)
+# 포트폴리오 리밸런싱 (미래에셋 · 키움증권 연금저축)
 
 한국투자증권 API(`kis_utils`)로 현재가를 받아 목표 비중 대비 실제 비중 · 이격률 · 매매수량 · 매매금액을 계산하고 차트로 보여 줍니다.
 
 - 이격률 < −20% → 빨강 (매수: 목표보다 적게 보유), 이격률 > +20% → 파랑 (매도: 목표보다 많이 보유)
-- 정렬: 이격률(낮은순 ↔ 높은순), 종목명(ㄱ→ㅎ)
+- 정렬: 이격률(높은순 ↔ 낮은순, 기본 높은순), 종목명(ㄱ→ㅎ)
+- 여러 포트폴리오: 페이지 위쪽 탭으로 이동
 - 예수금 포함 계산: 총평가액 = 종목 평가액 합 + 예수금
 
 ## 계산식
@@ -16,18 +17,30 @@
 | 매매금액 | (목표비중 − 실제비중) × 총평가액 |
 | 매매수량 | 매매금액 ÷ 현재가 |
 
-## 포트폴리오 수정: `portfolio.csv`
+**묶음** (예: 키움증권 연금저축의 `금` = ACE KRX금현물 + SOL 국제금, 합계 목표 22.66%)
+- 묶음 종목들의 목표비중은 합계만 의미가 있습니다 (CSV의 각 목표비중을 더한 값이 묶음 목표).
+- 이격률 · 매매금액은 묶음 합계(실제 합 vs 목표 합)로 계산하고, 매매는 묶음 안 어느 종목으로 해도 됩니다.
+- 각 행의 목표 비중 = 묶음 목표 − 나머지 종목의 실제 비중, 매매수량 = 그 종목으로만 맞출 때의 수량.
+
+## 포트폴리오 수정: `portfolios/*.csv`
+
+| 포트폴리오 | 파일 | 페이지 |
+|---|---|---|
+| 미래에셋 | `portfolios/mirae.csv` | `.../pf_rebalancing/mirae/` |
+| 키움증권 연금저축 | `portfolios/kiwoom-pension.csv` | `.../pf_rebalancing/kiwoom-pension/` |
 
 ```csv
-종목코드,종목명,목표비중,보유수량
-365780,ACE 국고채10년,12,43
+종목코드,종목명,목표비중,보유수량,묶음
+411060,ACE KRX금현물,20.40,273,금
 ...
-CASH,예수금,0,5000000
+0066W0,SOL 국제금,2.26,70,금
+CASH,예수금,0,23526,
 ```
 
 - 종목 추가는 한 줄 추가. 목표비중 합계(예수금 포함)는 반드시 100.
-- `CASH` 행은 예수금 (보유수량 = 금액(원)).
+- `CASH` 행은 예수금 (보유수량 = 금액(원)). `묶음` 컬럼은 없어도 됩니다.
 - GitHub에서 이 파일을 수정해 커밋하면 페이지가 바로 다시 만들어집니다.
+- **포트폴리오 추가**: CSV를 `portfolios/`에 만들고 `portfolios.json`에 `{"id", "name", "csv"}` 한 줄 추가 (id는 영문·숫자·-·_, 페이지 주소가 됨).
 
 ## GitHub에서 실행 (GitHub Actions + Pages)
 
@@ -43,17 +56,19 @@ CASH,예수금,0,5000000
 2. **Settings → Pages → Build and deployment → Source: GitHub Actions**
 3. **Actions → 포트폴리오 페이지 갱신 → Run workflow** 로 첫 실행
 
-페이지 주소: `https://<사용자>.github.io/pf_rebalancing/`
+페이지 주소: `https://<사용자>.github.io/pf_rebalancing/` (첫 번째 포트폴리오로 이동, 위쪽 탭으로 전환)
 
 참고
 - GitHub 예약 실행은 붐빌 때 수 분 늦어질 수 있습니다.
 - 공개 저장소에서 60일 동안 커밋이 없으면 GitHub가 예약 실행을 자동으로 멈춥니다 (Actions 탭에서 다시 켜기).
-- Pages 화면에서 보유수량 · 예수금을 고치면 **그 브라우저에만** 저장됩니다. 모두에게 반영하려면 `portfolio.csv`를 수정하세요.
+- Pages 화면에서 보유수량 · 예수금을 고치면 **그 브라우저에만** 저장됩니다. 모두에게 반영하려면 `portfolios/`의 CSV를 수정하세요.
 
 ## 내 컴퓨터에서 실행
 
 ```bash
 pip install -r requirements.txt          # .env 에 KIS_ENVIRONMENT="모의투자", KIS_APP_KEY_VTS / KIS_APP_SECRET_VTS 설정
-python portfolio_live.py                 # http://localhost:8765/ 실시간 갱신 + 화면 수정 시 CSV 저장
-python portfolio.py                      # 한 번 조회해서 portfolio.html 생성
+python portfolio_live.py                 # http://localhost:8765/ 실시간 갱신 + 화면 수정 시 CSV 저장 (첫 번째 포트폴리오)
+python portfolio_live.py portfolios/kiwoom-pension.csv --port 8767
+python portfolio.py portfolios/kiwoom-pension.csv   # 한 번 조회해서 portfolios/kiwoom-pension.html 생성
+python build_site.py                     # GitHub Pages와 같은 사이트를 _site/ 에 생성
 ```

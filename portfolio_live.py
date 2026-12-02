@@ -5,7 +5,8 @@ kis_utils로 현재가를 주기적으로 조회하고, 값이 바뀔 때마다 
 (Server-Sent Events 사용 · 새로고침 불필요)
 화면에서 보유수량 · 예수금을 수정하면 portfolio.csv에 저장되고 바로 재계산된다.
 
-    .venv/bin/python portfolio_live.py                    # http://localhost:8765/
+    .venv/bin/python portfolio_live.py                    # http://localhost:8765/ (portfolios.json 첫 번째)
+    .venv/bin/python portfolio_live.py portfolios/kiwoom-pension.csv --port 8767
     .venv/bin/python portfolio_live.py --interval 3
     .venv/bin/python portfolio_live.py my.csv --port 9000
 
@@ -223,24 +224,25 @@ def make_handler(hub: Hub):
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="포트폴리오 실시간 리포트 서버")
-    p.add_argument("csv", nargs="?", default=str(pf.BASE_DIR / "portfolio.csv"), help="포트폴리오 CSV")
+    p.add_argument("csv", nargs="?", default=None, help="포트폴리오 CSV (기본: portfolios.json 첫 번째)")
     p.add_argument("--interval", type=float, default=5.0,
                    help="한 바퀴(전 종목) 최소 조회 주기(초, 기본 5) · 종목이 많으면 KIS 호출 한도 때문에 더 걸림")
     p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
-    p.add_argument("--name", default=pf.DEFAULT_NAME, help=f"포트폴리오 이름 (기본 {pf.DEFAULT_NAME})")
+    p.add_argument("--name", default=None, help="포트폴리오 이름 (기본: portfolios.json 의 이름)")
     p.add_argument("--host", default="127.0.0.1", help="바인딩 주소 (기본 127.0.0.1)")
     p.add_argument("--port", type=int, default=8765, help="포트 (기본 8765)")
     p.add_argument("--no-static", action="store_true", help="갱신 시 portfolio.html 파일을 덮어쓰지 않음")
     args = p.parse_args(argv)
 
-    csv_path = Path(args.csv)
+    csv_path = Path(args.csv) if args.csv else pf.default_csv()
+    name = args.name or pf.name_for(csv_path)
     try:
         pf.load_portfolio(csv_path)  # 시작 전에 CSV 형식/목표비중 합계 검증
     except pf.PortfolioError as e:
         print(f"오류: {e}", file=sys.stderr)
         return 1
 
-    hub = Hub(csv_path, args.threshold, None if args.no_static else csv_path.with_suffix(".html"), args.name)
+    hub = Hub(csv_path, args.threshold, None if args.no_static else csv_path.with_suffix(".html"), name)
     threading.Thread(target=poll_loop, args=(hub, args.interval), daemon=True).start()
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))

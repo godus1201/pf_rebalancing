@@ -1,13 +1,16 @@
 """
 포트폴리오 리밸런싱 시각화
 
-portfolio.csv(종목코드, 종목명, 목표비중, 보유수량)를 읽어 kis_utils로 현재가를 조회하고
+포트폴리오 CSV(종목코드, 종목명, 목표비중, 보유수량[, 묶음])를 읽어 kis_utils로 현재가를 조회하고
 실제비중 · 이격률 · 매매금액 · 매매수량을 계산해 HTML 리포트로 저장한다.
+포트폴리오 목록은 portfolios.json (id, 이름, CSV 경로).
 
 예수금은 종목코드 CASH 행으로 적는다 (보유수량 = 금액(원), 목표비중은 보통 0).
     CASH,예수금,0,1500000
+묶음: 같은 묶음 이름을 적은 종목들은 목표비중 합계로 관리한다 (예: 금현물 + 국제금 = 22.66%).
+    묶음의 이격률 · 매매금액은 묶음 전체 기준이고, 매매는 그중 어느 종목으로 해도 된다.
 
-    .venv/bin/python portfolio.py                       # portfolio.csv -> portfolio.html
+    .venv/bin/python portfolio.py                       # 첫 번째 포트폴리오 -> portfolios/<id>.html
     .venv/bin/python portfolio.py my.csv -o out.html    # 다른 파일
     .venv/bin/python portfolio.py --threshold 15        # 매수/매도 기준 이격률(%) 변경
 
@@ -15,6 +18,7 @@ portfolio.csv(종목코드, 종목명, 목표비중, 보유수량)를 읽어 kis
     평가액   = 보유수량 * 현재가
     실제비중 = 평가액 / 총평가액
     이격률   = (실제비중 - 목표비중) / 목표비중   (+ 초과 보유 → 매도, − 부족 → 매수)
+    (묶음 종목: 실제·목표비중을 묶음 합계로 계산, 각 종목의 목표 = 묶음 목표 - 나머지 종목 실제비중)
     매매금액 = (목표비중 - 실제비중) * 총평가액
     매매수량 = 매매금액 / 현재가
 """
@@ -37,11 +41,13 @@ import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE = BASE_DIR / "portfolio_template.html"
+REGISTRY = BASE_DIR / "portfolios.json"
 REQUIRED_COLUMNS = ["종목코드", "종목명", "목표비중", "보유수량"]
+GROUP_COLUMN = "묶음"     # 선택 컬럼: 같은 이름끼리 목표비중을 합쳐서 관리
 WEIGHT_TOLERANCE = 0.01  # 목표비중 합계 허용 오차(%p)
 CASH_CODE = "CASH"       # 예수금 행의 종목코드 (보유수량 = 금액, 현재가 = 1)
 CASH_NAME = "예수금"
-DEFAULT_NAME = "미래에셋"   # 화면에 표시할 포트폴리오 이름 (--name 으로 변경)
+DEFAULT_NAME = "포트폴리오"   # portfolios.json 에 없는 CSV의 기본 이름
 _CSV_LOCK = threading.Lock()
 
 # KIS API 호출 제한 대응
@@ -56,6 +62,46 @@ MAX_WORKERS = 4        # 동시에 응답을 기다리는 최대 요청 수
 
 class PortfolioError(Exception):
     """사용자에게 그대로 보여줄 수 있는 오류"""
+
+
+def load_registry(path: Path = REGISTRY) -> list[dict]:
+    """portfolios.json → [{"id", "name", "csv": Path}, ...]"""
+    try:
+        items = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise PortfolioError(f"포트폴리오 목록 파일이 없습니다: {path}")
+    except json.JSONDecodeError as e:
+        raise PortfolioError(f"{path.name} 형식 오류: {e}")
+    out, seen = [], set()
+    for it in items:
+        pid, name, csv_rel = (str(it.get(k) or "").strip() for k in ("id", "name", "csv"))
+        if not pid or not name or not csv_rel:
+            raise PortfolioError(f"{path.name}: id, name, csv 가 모두 필요합니다 ({it})")
+        if not all(c.isalnum() or c in "-_" for c in pid) or pid in seen:
+            raise PortfolioError(f"{path.name}: id '{pid}' 는 영문·숫자·-·_ 만, 중복 없이 쓰세요.")
+        seen.add(pid)
+        out.append({"id": pid, "name": name, "csv": (path.parent / csv_rel).resolve()})
+    if not out:
+        raise PortfolioError(f"{path.name} 에 포트폴리오가 없습니다.")
+    return out
+
+
+def default_csv() -> Path:
+    try:
+        return load_registry()[0]["csv"]
+    except PortfolioError:
+        return BASE_DIR / "portfolio.csv"
+
+
+def name_for(csv_path: Path) -> str:
+    """portfolios.json 에서 CSV 경로로 이름 찾기"""
+    try:
+        for p in load_registry():
+            if p["csv"] == Path(csv_path).resolve():
+                return p["name"]
+    except PortfolioError:
+        pass
+    return DEFAULT_NAME
 
 
 # ──────────────────────────────────────────────────────────────
@@ -82,6 +128,9 @@ def load_portfolio(path: Path) -> pd.DataFrame:
         raise PortfolioError(f"필수 컬럼이 없습니다: {', '.join(missing)} (필요: {', '.join(REQUIRED_COLUMNS)})")
 
     df = df.dropna(how="all")
+    if GROUP_COLUMN not in df.columns:
+        df[GROUP_COLUMN] = ""
+    df[GROUP_COLUMN] = df[GROUP_COLUMN].fillna("").str.strip()
     df["종목코드"] = df["종목코드"].str.strip().str.upper()
     df["종목명"] = df["종목명"].str.strip()
     if df["종목코드"].isna().any() or (df["종목코드"] == "").any():
@@ -94,8 +143,10 @@ def load_portfolio(path: Path) -> pd.DataFrame:
     is_cash = df["종목코드"] == CASH_CODE
     df.loc[is_cash, "목표비중"] = df.loc[is_cash, "목표비중"].fillna("0")
     df.loc[is_cash, "종목명"] = df.loc[is_cash, "종목명"].fillna(CASH_NAME)
+    df.loc[is_cash, GROUP_COLUMN] = ""        # 예수금은 묶음에 넣지 않음
     if not is_cash.any():
-        df = pd.concat([df, pd.DataFrame([{"종목코드": CASH_CODE, "종목명": CASH_NAME, "목표비중": "0", "보유수량": "0"}])],
+        df = pd.concat([df, pd.DataFrame([{"종목코드": CASH_CODE, "종목명": CASH_NAME, "목표비중": "0", "보유수량": "0",
+                                            GROUP_COLUMN: ""}])],
                        ignore_index=True)
 
     df["목표비중"] = [_to_number(v, "목표비중", n) for v, n in zip(df["목표비중"], df["종목명"])]
@@ -129,10 +180,11 @@ def save_holdings(path: Path, qty: dict[str, float] | None = None, cash: float |
         raw = path.read_text(encoding="utf-8")
         bom = "\ufeff" if raw.startswith("\ufeff") else ""
         rows = list(csv.reader(io.StringIO(raw.lstrip("\ufeff"))))
-        header = [h.strip() for h in rows[0]]
+        hi = next(i for i, r in enumerate(rows) if r and not r[0].lstrip().startswith("#"))   # 위쪽 주석 건너뜀
+        header = [h.strip() for h in rows[hi]]
         ci, ni, ti, qi = (header.index(c) for c in REQUIRED_COLUMNS)
         found = set()
-        for row in rows[1:]:
+        for row in rows[hi + 1:]:
             if not row or row[0].lstrip().startswith("#") or len(row) <= max(ci, qi):
                 continue
             code = row[ci].strip().upper()
@@ -266,8 +318,19 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
     actual = df["평가액"] / total
     df["실제비중"] = actual * 100
     # 목표비중 0(편출 대상)인 경우 이격률은 정의되지 않으므로 NaN
-    df["이격률"] = ((actual - target) / target.where(target > 0)) * 100
-    df["매매금액"] = (target - actual) * total
+    dev = ((actual - target) / target.where(target > 0)) * 100
+    amount = (target - actual) * total
+    eff = target.copy()   # 화면에 보여줄 목표비중 (묶음 종목은 아래에서 다시 계산)
+    # 묶음: 묶음 합계 기준으로 이격률 · 매매금액 계산 (매매는 묶음 안의 어느 종목으로 해도 됨)
+    grouped = df[(df[GROUP_COLUMN] != "") & (df["종목코드"] != CASH_CODE)]
+    for _, idx in grouped.groupby(GROUP_COLUMN).groups.items():
+        t_sum, a_sum = target[idx].sum(), actual[idx].sum()
+        dev[idx] = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
+        amount[idx] = (t_sum - a_sum) * total
+        eff[idx] = (t_sum - (a_sum - actual[idx])).clip(lower=0)   # 이 종목으로만 맞출 때의 목표
+    df["표시목표"] = eff * 100
+    df["이격률"] = dev
+    df["매매금액"] = amount
     df["매매수량"] = df["매매금액"] / df["현재가"]
     return df, total
 
@@ -291,7 +354,7 @@ def _num(v):
 
 
 def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
-                  name: str = DEFAULT_NAME) -> dict:
+                  name: str = DEFAULT_NAME, pid: str | None = None, portfolios: list[dict] | None = None) -> dict:
     rows = []
     cash = {"amount": 0.0, "target": 0.0}
     for r in df.itertuples(index=False):
@@ -301,7 +364,8 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
         rows.append({
             "code": r.종목코드,
             "name": r.종목명,
-            "target": _num(r.목표비중),
+            "target": _num(r.목표비중),          # CSV 목표비중 (화면에서 묶음 목표를 다시 계산)
+            "group": r.묶음 or None,
             "actual": _num(r.실제비중),
             "dev": _num(r.이격률),
             "tradeQty": _num(r.매매수량),
@@ -312,6 +376,8 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
             "signal": signal(r.이격률, r.실제비중, threshold),
         })
     return {
+        "id": pid,
+        "portfolios": portfolios or [],      # 다른 포트폴리오로 가는 탭 (GitHub Pages)
         "name": name,
         "asOf": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "source": source,
@@ -343,21 +409,23 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
     for r in view.itertuples(index=False):
         mark = {"buy": "▲", "sell": "▼"}.get(signal(r.이격률, r.실제비중, threshold), " ")
         dev = "목표0" if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
-        print(f"{mark:2}{r.목표비중:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
-              f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}")
+        grp = f"  [{r.묶음} 묶음]" if r.묶음 else ""
+        print(f"{mark:2}{r.표시목표:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
+              f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}{grp}")
     print(f"{'':2}{cash['목표비중']:>6.2f}%{cash['실제비중']:>7.2f}%{'':>9}{'':>10}"
           f"{cash['매매금액']:>13,.0f}  {'':>10}{cash['평가액']:>13,.0f}  {cash['종목명']}")
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="포트폴리오 리밸런싱 차트 생성")
-    p.add_argument("csv", nargs="?", default=str(BASE_DIR / "portfolio.csv"), help="포트폴리오 CSV")
+    p.add_argument("csv", nargs="?", default=None, help="포트폴리오 CSV (기본: portfolios.json 첫 번째)")
     p.add_argument("-o", "--out", default=None, help="출력 HTML (기본: CSV와 같은 이름.html)")
     p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
-    p.add_argument("--name", default=DEFAULT_NAME, help=f"포트폴리오 이름 (기본 {DEFAULT_NAME})")
+    p.add_argument("--name", default=None, help="포트폴리오 이름 (기본: portfolios.json 의 이름)")
     args = p.parse_args(argv)
 
-    csv_path = Path(args.csv)
+    csv_path = Path(args.csv) if args.csv else default_csv()
+    name = args.name or name_for(csv_path)
     out = Path(args.out) if args.out else csv_path.with_suffix(".html")
     try:
         df = load_portfolio(csv_path)
@@ -368,7 +436,7 @@ def main(argv=None) -> int:
         return 1
 
     print_table(df, total, args.threshold)
-    render_html(build_payload(df, total, args.threshold, csv_path.name, args.name), out)
+    render_html(build_payload(df, total, args.threshold, csv_path.name, name), out)
     print(f"\n리포트 저장: {out.resolve()}")
     return 0
 

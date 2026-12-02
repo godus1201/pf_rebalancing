@@ -1,0 +1,4 @@
+[
+  {"id": "mirae", "name": "미래에셋", "csv": "portfolios/mirae.csv"},
+  {"id": "kiwoom-pension", "name": "키움증권 연금저축", "csv": "portfolios/kiwoom-pension.csv"}
+]

@@ -8,5 +8,6 @@ docs_cache/
 # 생성물
 _site/
 portfolio.html
+portfolios/*.html
 *.tmp
 live.log

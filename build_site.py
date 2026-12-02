@@ -1,15 +1,18 @@
 """
 GitHub Pages용 정적 사이트 생성 (GitHub Actions에서 실행)
 
-    python build_site.py                 # portfolio.csv -> _site/index.html, _site/data.json
+    python build_site.py                 # portfolios.json 의 모든 포트폴리오 -> _site/
 
-- index.html : 리포트 화면 (Pages 모드: 1분마다 data.json을 확인해 바뀌면 화면 갱신)
-- data.json  : 현재가 · 보유수량 · 예수금 등 화면 데이터
+- _site/<id>/index.html : 포트폴리오 화면 (Pages 모드: 1분마다 data.json을 확인해 바뀌면 화면 갱신)
+- _site/<id>/data.json  : 현재가 · 보유수량 · 예수금 등 화면 데이터
+- _site/index.html      : 첫 번째 포트폴리오로 이동
+여러 포트폴리오에 같은 종목이 있으면 현재가는 한 번만 조회한다.
 KIS 앱키는 환경변수로 받는다 (KIS_ENVIRONMENT="모의투자" + KIS_APP_KEY_VTS / KIS_APP_SECRET_VTS).
 """
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import sys
 from pathlib import Path
@@ -17,31 +20,52 @@ from pathlib import Path
 import portfolio as pf
 
 
+def redirect_page(target: str, name: str) -> str:
+    t, n = html.escape(target), html.escape(name)
+    return f"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url={t}">
+<title>포트폴리오 리밸런싱</title></head>
+<body><p><a href="{t}">{n} 포트폴리오로 이동</a></p></body></html>
+"""
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="GitHub Pages용 포트폴리오 페이지 생성")
-    p.add_argument("csv", nargs="?", default=str(pf.BASE_DIR / "portfolio.csv"), help="포트폴리오 CSV")
+    p.add_argument("--registry", default=str(pf.REGISTRY), help="포트폴리오 목록 (기본 portfolios.json)")
     p.add_argument("--out", default=str(pf.BASE_DIR / "_site"), help="출력 폴더 (기본 _site)")
     p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
-    p.add_argument("--name", default=pf.DEFAULT_NAME, help=f"포트폴리오 이름 (기본 {pf.DEFAULT_NAME})")
     args = p.parse_args(argv)
 
-    csv_path, out = Path(args.csv), Path(args.out)
+    out = Path(args.out)
     try:
-        df = pf.load_portfolio(csv_path)
-        prices = pf.fetch_prices(pf.stock_codes(df), progress=False)
-        calc, total = pf.compute(df, prices)
+        registry = pf.load_registry(Path(args.registry))
+        frames = {it["id"]: pf.load_portfolio(it["csv"]) for it in registry}
+        codes = list(dict.fromkeys(c for df in frames.values() for c in pf.stock_codes(df)))
+        prices = pf.fetch_prices(codes, progress=False)
     except pf.PortfolioError as e:
         print(f"오류: {e}", file=sys.stderr)
         return 1
 
-    payload = pf.build_payload(calc, total, args.threshold, csv_path.name, args.name)
+    tabs = [{"id": it["id"], "name": it["name"]} for it in registry]
     out.mkdir(parents=True, exist_ok=True)
-    (out / "index.html").write_text(pf.render_page(payload, mode="pages"), encoding="utf-8")
-    (out / "data.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    (out / ".nojekyll").touch()
+    for it in registry:
+        try:
+            calc, total = pf.compute(frames[it["id"]], prices)
+        except pf.PortfolioError as e:
+            print(f"오류 [{it['name']}]: {e}", file=sys.stderr)
+            return 1
+        payload = pf.build_payload(calc, total, args.threshold, it["csv"].name, it["name"], it["id"], tabs)
+        d = out / it["id"]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "index.html").write_text(pf.render_page(payload, mode="pages"), encoding="utf-8")
+        (d / "data.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        print(f"\n■ {it['name']}  ({it['id']}/)")
+        pf.print_table(calc, total, args.threshold)
 
-    pf.print_table(calc, total, args.threshold)
-    print(f"\n사이트 생성: {out.resolve()} (시세 기준 {payload['asOf']})")
+    (out / "index.html").write_text(redirect_page(f"{registry[0]['id']}/", registry[0]["name"]), encoding="utf-8")
+    (out / ".nojekyll").touch()
+    print(f"\n사이트 생성: {out.resolve()} ({len(registry)}개 포트폴리오, 종목 {len(codes)}개 조회)")
     return 0
 
 
