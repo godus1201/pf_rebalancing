@@ -1,4 +1,4 @@
-# 포트폴리오 리밸런싱 (미래에셋 · 키움증권 연금저축(조) · 키움증권 연금저축(박) · 한국투자 IRP · 한국투자 CMA · 나무증권 IRP · 삼성증권 ISA · 신한투자 CMA)
+# 포트폴리오 리밸런싱 (미래에셋 · 키움증권 연금저축(조) · 키움증권 연금저축(박) · 한국투자 IRP · 한국투자 CMA · 나무증권 IRP · 삼성증권 ISA · 신한투자 CMA · 하나증권 ISA · KB증권 CMA)
 
 한국투자증권 API(`kis_utils`)로 현재가를 받아 목표 비중 대비 실제 비중 · 이격률 · 매매수량 · 매매금액을 계산하고 차트로 보여 줍니다.
 
@@ -42,6 +42,8 @@
 | 나무증권 IRP | `portfolios/namu-irp.csv` | `.../pf_rebalancing/namu-irp/` |
 | 삼성증권 ISA | `portfolios/samsung-isa.csv` | `.../pf_rebalancing/samsung-isa/` |
 | 신한투자 CMA | `portfolios/shinhan-cma.csv` | `.../pf_rebalancing/shinhan-cma/` |
+| 하나증권 ISA | `portfolios/hana-isa.csv` | `.../pf_rebalancing/hana-isa/` |
+| KB증권 CMA | `portfolios/kb-cma.csv` | `.../pf_rebalancing/kb-cma/` |
 
 ```csv
 종목코드,종목명,목표비중,보유수량,묶음
@@ -57,6 +59,8 @@ CASH,예수금,0,23526,
   목표비중 0으로 적고, 현재가로 평가해 총평가액에 넣습니다. 예수금처럼 비중 계산에서는 빠지고, 상세 표에서 예수금 위에 따로 보입니다(수량 수정 가능).
 - GitHub에서 이 파일을 수정해 커밋하면 페이지가 바로 다시 만들어집니다.
 - **포트폴리오 추가**: CSV를 `portfolios/`에 만들고 `portfolios.json`에 `{"id", "name", "csv"}` 한 줄 추가 (id는 영문·숫자·-·_, 페이지 주소가 됨).
+- `목표출처` 컬럼: 목표비중을 다른 포트폴리오의 **실제비중**에 연동합니다. 예: `shinhan-cma:449170+157450` = 신한투자 CMA의 두 종목 실제비중 합.
+  하나증권 ISA가 이 방식이라 신한투자 CMA 시세 · 수량이 바뀌면 목표비중도 함께 바뀝니다 (연동 목표 합계도 100%여야 함).
 - 주소(id)를 바꿀 때는 예전 id를 `"aliases"`에 적어 두면 예전 주소로 들어와도 새 주소로 이동합니다.
 
 ## GitHub에서 실행 (GitHub Actions + Pages)

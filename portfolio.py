@@ -9,6 +9,8 @@
     CASH,예수금,0,1500000
 묶음: 같은 묶음 이름을 적은 종목들은 목표비중 합계로 관리한다 (예: 금현물 + 국제금 = 22.66%).
     묶음의 이격률 · 매매금액은 묶음 전체 기준이고, 매매는 그중 어느 종목으로 해도 된다.
+목표출처: 목표비중을 다른 포트폴리오의 실제비중에 연동 (예: "shinhan-cma:449170+157450" = 두 종목 실제비중 합).
+    목표출처가 있는 포트폴리오는 계산할 때마다 목표비중이 원본 포트폴리오의 현재 실제비중으로 바뀐다.
 구분=현금성: 리밸런싱 대상은 아니지만 보유 중인 상품 (예: 머니마켓 ETF). 현재가로 평가해 총평가액에 넣고
     예수금처럼 취급한다 (목표비중 0, 차트 · 지수 · 매수/매도 신호에서 제외).
 
@@ -48,6 +50,7 @@ REQUIRED_COLUMNS = ["종목코드", "종목명", "목표비중", "보유수량"]
 GROUP_COLUMN = "묶음"     # 선택 컬럼: 같은 이름끼리 목표비중을 합쳐서 관리
 KIND_COLUMN = "구분"      # 선택 컬럼: "현금성" = 리밸런싱 대상 아닌 보유 상품 (예수금처럼 취급)
 CASH_LIKE = "현금성"
+SOURCE_COLUMN = "목표출처"  # 선택 컬럼: "<포트폴리오 id>:<종목코드>+<종목코드>" → 그 실제비중 합을 목표비중으로
 WEIGHT_TOLERANCE = 0.01  # 목표비중 합계 허용 오차(%p)
 CASH_CODE = "CASH"       # 예수금 행의 종목코드 (보유수량 = 금액, 현재가 = 1)
 CASH_NAME = "예수금"
@@ -134,7 +137,7 @@ def load_portfolio(path: Path) -> pd.DataFrame:
         raise PortfolioError(f"필수 컬럼이 없습니다: {', '.join(missing)} (필요: {', '.join(REQUIRED_COLUMNS)})")
 
     df = df.dropna(how="all")
-    for col in (GROUP_COLUMN, KIND_COLUMN):
+    for col in (GROUP_COLUMN, KIND_COLUMN, SOURCE_COLUMN):
         if col not in df.columns:
             df[col] = ""
         df[col] = df[col].fillna("").str.strip()
@@ -163,8 +166,11 @@ def load_portfolio(path: Path) -> pd.DataFrame:
     df["목표비중"] = [_to_number(v, "목표비중", n) for v, n in zip(df["목표비중"], df["종목명"])]
     df["보유수량"] = [_to_number(v, "보유수량", n) for v, n in zip(df["보유수량"], df["종목명"])]
 
+    for text, n in zip(df[SOURCE_COLUMN], df["종목명"]):
+        if text:
+            _parse_source(text, n)
     total = df["목표비중"].sum()
-    if abs(total - 100) > WEIGHT_TOLERANCE:
+    if not has_linked(df) and abs(total - 100) > WEIGHT_TOLERANCE:   # 연동 목표는 resolve_linked_targets 에서 확인
         raise PortfolioError(f"목표비중의 합이 100%가 아닙니다 (현재 {total:.2f}%).")
     if (df["보유수량"] < 0).any() or (df["목표비중"] < 0).any():
         raise PortfolioError("목표비중과 보유수량은 음수일 수 없습니다.")
@@ -185,6 +191,77 @@ def stock_codes(df: pd.DataFrame) -> list[str]:
 
 def is_cash_like(df: pd.DataFrame) -> pd.Series:
     return df[KIND_COLUMN] == CASH_LIKE
+
+
+# ──────────────────────────────────────────────────────────────
+# 목표비중 연동 (다른 포트폴리오의 실제비중)
+# ──────────────────────────────────────────────────────────────
+def _parse_source(text: str, row_name: str = "") -> tuple[str, list[str]]:
+    pid, sep, codes = str(text).partition(":")
+    codes = [c.strip().upper() for c in codes.split("+") if c.strip()]
+    if not sep or not pid.strip() or not codes:
+        raise PortfolioError(f"[{row_name}] {SOURCE_COLUMN} 형식은 '포트폴리오id:종목코드+종목코드' 입니다: {text}")
+    return pid.strip(), codes
+
+
+def has_linked(df: pd.DataFrame) -> bool:
+    return SOURCE_COLUMN in df.columns and (df[SOURCE_COLUMN] != "").any()
+
+
+def _source_frames(df: pd.DataFrame) -> dict[str, dict]:
+    """목표출처에 나온 포트폴리오들 {id: {"name", "df"}}"""
+    if not has_linked(df):
+        return {}
+    reg = {p["id"]: p for p in load_registry()}
+    out = {}
+    for text in df.loc[df[SOURCE_COLUMN] != "", SOURCE_COLUMN]:
+        pid, _ = _parse_source(text)
+        if pid in out:
+            continue
+        if pid not in reg:
+            raise PortfolioError(f"{SOURCE_COLUMN}: portfolios.json 에 없는 포트폴리오 id 입니다: {pid}")
+        src = load_portfolio(reg[pid]["csv"])
+        if has_linked(src):
+            raise PortfolioError(f"{SOURCE_COLUMN}: 연동 원본({reg[pid]['name']})도 다른 포트폴리오에 연동돼 있습니다.")
+        out[pid] = {"name": reg[pid]["name"], "df": src}
+    return out
+
+
+def price_codes(df: pd.DataFrame) -> list[str]:
+    """시세를 조회할 종목코드 (이 포트폴리오 + 목표출처 원본 포트폴리오)"""
+    codes = stock_codes(df)
+    for src in _source_frames(df).values():
+        codes += stock_codes(src["df"])
+    return list(dict.fromkeys(codes))
+
+
+def resolve_linked_targets(df: pd.DataFrame, prices: dict[str, float]) -> pd.DataFrame:
+    """목표출처가 있는 행의 목표비중을 원본 포트폴리오의 현재 실제비중(합)으로 바꾼다."""
+    sources = _source_frames(df)
+    if not sources:
+        return df
+    actual = {}
+    for pid, src in sources.items():
+        calc, _ = compute(src["df"], prices)
+        actual[pid] = dict(zip(calc["종목코드"], calc["실제비중"].fillna(0)))
+    df = df.copy()
+    links = []
+    for i, text in df[SOURCE_COLUMN].items():
+        if not text:
+            continue
+        pid, codes = _parse_source(text, df.at[i, "종목명"])
+        missing = [c for c in codes if c not in actual[pid]]
+        if missing:
+            raise PortfolioError(f"[{df.at[i, '종목명']}] {sources[pid]['name']}에 없는 종목코드: {', '.join(missing)}")
+        df.at[i, "목표비중"] = float(sum(actual[pid][c] for c in codes))
+        src_names = dict(zip(sources[pid]["df"]["종목코드"], sources[pid]["df"]["종목명"]))
+        links.append({"code": df.at[i, "종목코드"], "name": df.at[i, "종목명"], "group": df.at[i, GROUP_COLUMN] or None,
+                      "from": [src_names[c] for c in codes]})
+    total = df["목표비중"].sum()
+    if abs(total - 100) > 0.05:
+        raise PortfolioError(f"연동한 목표비중의 합이 100%가 아닙니다 (현재 {total:.2f}%). {SOURCE_COLUMN}를 확인하세요.")
+    df.attrs["linked"] = {"from": " · ".join(s["name"] for s in sources.values()), "items": links}
+    return df
 
 
 def _fmt_qty(v: float) -> str:
@@ -404,6 +481,7 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
             "signal": signal(r.이격률, r.실제비중, threshold),
         })
     return {
+        "linked": df.attrs.get("linked"),     # 목표비중 연동 정보 (없으면 None)
         "id": pid,
         "portfolios": portfolios or [],      # 다른 포트폴리오로 가는 탭 (GitHub Pages)
         "name": name,
@@ -468,7 +546,8 @@ def main(argv=None) -> int:
     out = Path(args.out) if args.out else csv_path.with_suffix(".html")
     try:
         df = load_portfolio(csv_path)
-        prices = fetch_prices(stock_codes(df))
+        prices = fetch_prices(price_codes(df))
+        df = resolve_linked_targets(df, prices)
         df, total = compute(df, prices)
     except PortfolioError as e:
         print(f"오류: {e}", file=sys.stderr)

@@ -143,7 +143,7 @@
   .pf-nav a:hover { color: var(--ink); }
   .pf-nav a[aria-current="page"] { background: var(--page); color: var(--ink); font-weight: 600; }
   .grp { flex: none; font-size: 11px; color: var(--ink-2); border: 1px solid var(--axis); border-radius: 4px; padding: 0 5px; margin-left: 4px; font-weight: 400; }
-  #groupNote { margin: 2px 0 10px; }
+  #groupNote, #linkNote { margin: 2px 0 10px; }
 
   /* tooltip */
   #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink);
@@ -192,6 +192,7 @@
     <div class="sub" id="chartSub"></div>
     <div class="legend" id="legend"></div>
     <div class="sub" id="groupNote" hidden></div>
+    <div class="sub" id="linkNote" hidden></div>
     <div class="split">
       <div class="chart" id="chart"></div>
       <div class="idx" id="idx">
@@ -374,6 +375,15 @@ function renderHeader() {
   nav.hidden = !(PAGES && tabs.length > 1);
   if (!nav.hidden) nav.innerHTML = tabs.map(p =>
     `<a href="../${encodeURIComponent(p.id)}/"${p.id === DATA.id ? ' aria-current="page"' : ""}>${esc(p.name)}</a>`).join("");
+  // 목표비중 연동 (다른 포트폴리오의 실제비중)
+  const ln = DATA.linked, lnEl = document.getElementById("linkNote");
+  lnEl.hidden = !ln;
+  if (ln) {
+    const diff = ln.items.filter(it => it.group || it.from.length !== 1 || it.from[0] !== it.name);
+    lnEl.textContent = `목표비중 = ${ln.from}의 실제비중 연동 (시세가 바뀔 때마다 함께 바뀜)` +
+      diff.map(it => ` · ${it.group ? it.group + " 묶음" : it.name} ← ${it.from.join(" + ")}`).join("") +
+      (diff.length < ln.items.length ? " · 나머지는 같은 종목" : "");
+  }
   const gNames = Object.keys(model.groups);
   const note = document.getElementById("groupNote");
   note.hidden = !gNames.length;

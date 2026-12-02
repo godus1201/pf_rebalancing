@@ -1,0 +1,24 @@
+# 목표비중은 "신한투자 CMA"(shinhan-cma)의 실제비중에 연동 (목표출처 컬럼, 아래 목표비중 값은 쓰지 않음)
+# 금 묶음 = TIGER KRX금현물 + SOL 국제금 → 합계 = 신한투자 CMA의 ACE KRX금현물 실제비중
+# ACE 미국달러SOFR금리(합성)는 현금성 (리밸런싱 대상 아님)
+종목코드,종목명,목표비중,보유수량,묶음,구분,목표출처
+479080,1Q 머니마켓액티브,0,320,,,shinhan-cma:449170+157450
+365780,ACE 국고채10년,0,49,,,shinhan-cma:365780
+0085P0,ACE 미국10년국채액티브,0,276,,,shinhan-cma:0085P0
+360200,ACE 미국S&P500,0,129,,,shinhan-cma:360200
+402970,ACE 미국배당다우존스,0,80,,,shinhan-cma:402970
+294400,KIWOOM 200TR,0,27,,,shinhan-cma:294400+278530
+468380,KODEX iShares미국하이일드액티브,0,269,,,shinhan-cma:468380
+471230,KODEX 국고채10년액티브,0,36,,,shinhan-cma:471230
+308620,KODEX 미국10년국채선물,0,234,,,shinhan-cma:308620
+379810,KODEX 미국나스닥100,0,94,,,shinhan-cma:379810
+352560,KODEX 미국부동산리츠(H),0,216,,,shinhan-cma:352560
+453810,KODEX 인도Nifty50,0,118,,,shinhan-cma:453810
+283580,KODEX 차이나CSI300,0,153,,,shinhan-cma:283580
+385560,RISE KIS국고채30년Enhanced,0,43,,,shinhan-cma:385560
+0072R0,TIGER KRX금현물,0,533,금,,shinhan-cma:411060
+458730,TIGER 미국배당다우존스,0,77,,,shinhan-cma:458730
+241180,TIGER 일본니케이225,0,64,,,shinhan-cma:241180
+0066W0,SOL 국제금,0,133,금,,
+456880,ACE 미국달러SOFR금리(합성),0,21,,현금성,
+CASH,예수금,0,81798,,,

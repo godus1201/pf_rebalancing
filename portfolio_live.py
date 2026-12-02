@@ -74,9 +74,14 @@ class Hub:
     def recompute(self) -> bool:
         with self.cond:
             df, prices = self.df, dict(self.prices)
-        if df is None or not all(c in prices for c in pf.stock_codes(df)):
+        if df is None or not all(c in prices for c in pf.price_codes(df)):
             return False   # 아직 한 번도 시세를 못 받은 종목이 있으면 보류
-        calc, total = pf.compute(df, prices)
+        try:
+            df = pf.resolve_linked_targets(df, prices)   # 목표비중 연동 (다른 포트폴리오 실제비중)
+            calc, total = pf.compute(df, prices)
+        except pf.PortfolioError as e:
+            self.set_status({"ok": False, "error": f"계산 오류 · {e}"})
+            return False
         payload = pf.build_payload(calc, total, self.threshold, self.csv_path.name, self.name)
         payload["histKey"] = pf_history.history_key(self.history)
         sig = _signature(payload)
@@ -93,9 +98,18 @@ class Hub:
 
     def refresh_history(self, df):
         """하루 한 번 또는 목표비중이 바뀌면 지수 다시 계산 (실패해도 리포트는 계속)"""
+        if pf.has_linked(df):
+            with self.cond:
+                prices = dict(self.prices)
+            if not all(c in prices for c in pf.price_codes(df)):
+                return   # 연동 목표를 계산할 시세가 아직 없음 → 다음 주기에
+            try:
+                df = pf.resolve_linked_targets(df, prices)
+            except pf.PortfolioError:
+                return
         now = datetime.now()
         key = (now.date(), now.strftime("%H:%M") >= pf_history.REFETCH_AFTER,
-               tuple(zip(df["종목코드"], df["목표비중"])))
+               tuple(zip(df["종목코드"], df["목표비중"].round(1))))
         if key == self._hist_for:
             return
         try:
@@ -126,7 +140,7 @@ def poll_loop(hub: Hub, interval: float):
         names = dict(zip(df["종목코드"], df["종목명"]))
         failed: dict[str, str] = {}
         try:
-            for code, value, err in pf.iter_prices(pf.stock_codes(df)):
+            for code, value, err in pf.iter_prices(pf.price_codes(df)):
                 if err:
                     failed[code] = err
                 else:

@@ -44,8 +44,9 @@ def main(argv=None) -> int:
     try:
         registry = pf.load_registry(Path(args.registry))
         frames = {it["id"]: pf.load_portfolio(it["csv"]) for it in registry}
-        codes = list(dict.fromkeys(c for df in frames.values() for c in pf.stock_codes(df)))
+        codes = list(dict.fromkeys(c for df in frames.values() for c in pf.price_codes(df)))
         prices = pf.fetch_prices(codes, progress=False)
+        frames = {k: pf.resolve_linked_targets(df, prices) for k, df in frames.items()}   # 목표비중 연동
     except pf.PortfolioError as e:
         print(f"오류: {e}", file=sys.stderr)
         return 1
