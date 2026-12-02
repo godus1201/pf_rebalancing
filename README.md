@@ -35,7 +35,7 @@
 | 포트폴리오 | 파일 | 페이지 |
 |---|---|---|
 | 미래에셋 | `portfolios/mirae.csv` | `.../pf_rebalancing/mirae/` |
-| 키움증권 연금저축(조) | `portfolios/kiwoom-pension.csv` | `.../pf_rebalancing/kiwoom-pension/` |
+| 키움증권 연금저축(조) | `portfolios/kiwoom-pension-cho.csv` | `.../pf_rebalancing/kiwoom-pension-cho/` |
 | 키움증권 연금저축(박) | `portfolios/kiwoom-pension-park.csv` | `.../pf_rebalancing/kiwoom-pension-park/` |
 
 ```csv
@@ -52,6 +52,7 @@ CASH,예수금,0,23526,
   목표비중 0으로 적고, 현재가로 평가해 총평가액에 넣습니다. 상세 표에서는 예수금 위에 따로 보이고(수량 수정 가능), 차트 · 지수 · 매수/매도 신호에서는 빠집니다.
 - GitHub에서 이 파일을 수정해 커밋하면 페이지가 바로 다시 만들어집니다.
 - **포트폴리오 추가**: CSV를 `portfolios/`에 만들고 `portfolios.json`에 `{"id", "name", "csv"}` 한 줄 추가 (id는 영문·숫자·-·_, 페이지 주소가 됨).
+- 주소(id)를 바꿀 때는 예전 id를 `"aliases"`에 적어 두면 예전 주소로 들어와도 새 주소로 이동합니다.
 
 ## GitHub에서 실행 (GitHub Actions + Pages)
 
@@ -79,7 +80,7 @@ CASH,예수금,0,23526,
 ```bash
 pip install -r requirements.txt          # .env 에 KIS_ENVIRONMENT="모의투자", KIS_APP_KEY_VTS / KIS_APP_SECRET_VTS 설정
 python portfolio_live.py                 # http://localhost:8765/ 실시간 갱신 + 화면 수정 시 CSV 저장 (첫 번째 포트폴리오)
-python portfolio_live.py portfolios/kiwoom-pension.csv --port 8767
-python portfolio.py portfolios/kiwoom-pension.csv   # 한 번 조회해서 portfolios/kiwoom-pension.html 생성
+python portfolio_live.py portfolios/kiwoom-pension-cho.csv --port 8767
+python portfolio.py portfolios/kiwoom-pension-cho.csv   # 한 번 조회해서 portfolios/kiwoom-pension-cho.html 생성
 python build_site.py                     # GitHub Pages와 같은 사이트를 _site/ 에 생성
 ```

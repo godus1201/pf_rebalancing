@@ -69,7 +69,7 @@ class PortfolioError(Exception):
 
 
 def load_registry(path: Path = REGISTRY) -> list[dict]:
-    """portfolios.json → [{"id", "name", "csv": Path}, ...]"""
+    """portfolios.json → [{"id", "name", "csv": Path, "aliases": [예전 id]}, ...]"""
     try:
         items = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -81,10 +81,12 @@ def load_registry(path: Path = REGISTRY) -> list[dict]:
         pid, name, csv_rel = (str(it.get(k) or "").strip() for k in ("id", "name", "csv"))
         if not pid or not name or not csv_rel:
             raise PortfolioError(f"{path.name}: id, name, csv 가 모두 필요합니다 ({it})")
-        if not all(c.isalnum() or c in "-_" for c in pid) or pid in seen:
-            raise PortfolioError(f"{path.name}: id '{pid}' 는 영문·숫자·-·_ 만, 중복 없이 쓰세요.")
-        seen.add(pid)
-        out.append({"id": pid, "name": name, "csv": (path.parent / csv_rel).resolve()})
+        aliases = [str(a).strip() for a in (it.get("aliases") or []) if str(a).strip()]
+        for a in [pid, *aliases]:
+            if not all(c.isalnum() or c in "-_" for c in a) or a in seen:
+                raise PortfolioError(f"{path.name}: id/aliases '{a}' 는 영문·숫자·-·_ 만, 중복 없이 쓰세요.")
+            seen.add(a)
+        out.append({"id": pid, "name": name, "csv": (path.parent / csv_rel).resolve(), "aliases": aliases})
     if not out:
         raise PortfolioError(f"{path.name} 에 포트폴리오가 없습니다.")
     return out

@@ -7,6 +7,7 @@ GitHub Pages용 정적 사이트 생성 (GitHub Actions에서 실행)
 - _site/<id>/data.json  : 현재가 · 보유수량 · 예수금 등 화면 데이터
 - _site/<id>/history.json : 포트폴리오 지수 (목표비중대로 매일 리밸런싱, pf_history.py)
 - _site/index.html      : 첫 번째 포트폴리오로 이동
+- _site/<예전 id>/       : aliases 에 적은 예전 주소 → 새 주소로 이동 (열려 있던 탭도 계속 갱신되도록 data.json 함께 둠)
 여러 포트폴리오에 같은 종목이 있으면 현재가는 한 번만 조회한다.
 KIS 앱키는 환경변수로 받는다 (KIS_ENVIRONMENT="모의투자" + KIS_APP_KEY_VTS / KIS_APP_SECRET_VTS).
 """
@@ -70,6 +71,12 @@ def main(argv=None) -> int:
         (d / "index.html").write_text(pf.render_page(payload, mode="pages", history=hist), encoding="utf-8")
         (d / "data.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         (d / "history.json").write_text(json.dumps(hist, ensure_ascii=False), encoding="utf-8")
+        for alias in it["aliases"]:
+            a = out / alias
+            a.mkdir(parents=True, exist_ok=True)
+            (a / "index.html").write_text(redirect_page(f"../{it['id']}/", it["name"]), encoding="utf-8")
+            for f in ("data.json", "history.json"):
+                (a / f).write_bytes((d / f).read_bytes())
         print(f"\n■ {it['name']}  ({it['id']}/)")
         pf.print_table(calc, total, args.threshold)
 

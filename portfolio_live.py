@@ -6,7 +6,7 @@ kis_utils로 현재가를 주기적으로 조회하고, 값이 바뀔 때마다 
 화면에서 보유수량 · 예수금을 수정하면 portfolio.csv에 저장되고 바로 재계산된다.
 
     .venv/bin/python portfolio_live.py                    # http://localhost:8765/ (portfolios.json 첫 번째)
-    .venv/bin/python portfolio_live.py portfolios/kiwoom-pension.csv --port 8767
+    .venv/bin/python portfolio_live.py portfolios/kiwoom-pension-cho.csv --port 8767
     .venv/bin/python portfolio_live.py --interval 3
     .venv/bin/python portfolio_live.py my.csv --port 9000
 
