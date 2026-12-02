@@ -122,7 +122,8 @@
   tr.buy td.dev { color: var(--buy); font-weight: 600; }
   tr.sell td.dev { color: var(--sell); font-weight: 600; }
   tfoot td { font-weight: 600; border-bottom: 0; }
-  tfoot tr.cash td { font-weight: 400; border-top: 1px solid var(--axis); border-bottom: 1px solid var(--grid); }
+  tfoot tr.cash td { font-weight: 400; border-bottom: 1px solid var(--grid); }
+  tfoot tr:first-child td { border-top: 1px solid var(--axis); }
   tfoot tr.cash .sub { font-weight: 400; }
   input.edit { width: 100px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
                background: transparent; border: 1px solid var(--axis); border-radius: 6px; padding: 3px 7px; }
@@ -242,7 +243,8 @@ function sortBy(key) {
   render();
 }
 let rows = [], T = 20;
-let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, total: 0, stockTotal: 0, groups: {} };
+let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, cashLike: [], cashLikeTotal: 0,
+              total: 0, stockTotal: 0, groups: {} };
 // 묶음은 매매를 한 번만 세도록 (묶음마다 첫 종목만 남김)
 const onePerGroup = list => { const seen = new Set(); return list.filter(r => !r.group || (!seen.has(r.group) && seen.add(r.group))); };
 const grpChip = r => r.group ? `<span class="grp" title="${esc(r.group)} 묶음: ${esc(model.groups[r.group].names.join(" + "))} 합계 목표 ${pct(model.groups[r.group].target)}">${esc(r.group)} 묶음</span>` : "";
@@ -276,15 +278,19 @@ function computeScales() {
   wMax = Math.ceil(wMaxRaw * 1.08 / wStep) * wStep;
 }
 
-// ── 계산 (총평가액 = 종목 평가액 합 + 예수금) ──────────────
+// ── 계산 (총평가액 = 종목 평가액 합 + 현금성 상품 + 예수금) ──────
 function derive(d) {
   const cash = { name: (d.cash && d.cash.name) || "예수금",
                  amount: (d.cash && d.cash.amount) || 0, target: (d.cash && d.cash.target) || 0 };
   const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.target, qty: r.qty, price: r.price,
                                    group: r.group || null }));
   list.forEach(r => { r.value = r.qty * r.price; });
+  // 현금성: 리밸런싱 대상은 아니지만 현재가로 평가해 총평가액에 포함 (예수금처럼 목표 0)
+  const cashLike = (d.cashLike || []).map(r => ({ code: r.code, name: r.name, qty: r.qty, price: r.price,
+                                                  value: r.qty * r.price }));
   const stockTotal = list.reduce((s, r) => s + r.value, 0);
-  const total = stockTotal + cash.amount;
+  const cashLikeTotal = cashLike.reduce((s, r) => s + r.value, 0);
+  const total = stockTotal + cashLikeTotal + cash.amount;
   // 묶음: 같은 묶음 종목들의 목표 · 실제 비중 합계
   const groups = {};
   for (const r of list) {
@@ -309,11 +315,12 @@ function derive(d) {
   }
   cash.actual = total > 0 ? cash.amount / total * 100 : 0;
   cash.tradeAmt = (cash.target - cash.actual) / 100 * total;
-  return { rows: list, cash, total, stockTotal, groups };
+  for (const r of cashLike) { r.actual = total > 0 ? r.value / total * 100 : 0; r.tradeAmt = -r.value; }
+  return { rows: list, cash, cashLike, cashLikeTotal, total, stockTotal, groups };
 }
 
 function applyPending(d) {
-  for (const r of d.rows) {
+  for (const r of [...d.rows, ...(d.cashLike || [])]) {
     if (!(r.code in pending.qty)) continue;
     if (r.qty === pending.qty[r.code]) delete pending.qty[r.code];   // 서버에 반영됨
     else r.qty = pending.qty[r.code];
@@ -327,11 +334,12 @@ function applyPending(d) {
 // 새 데이터 적용 (최초 1회 + 실시간 갱신마다)
 function setData(d) {
   moved = {};
-  for (const r of d.rows) {
+  const all = [...d.rows, ...(d.cashLike || [])];
+  for (const r of all) {
     const p = prevPrice[r.code];
     if (p != null && p !== r.price) moved[r.code] = r.price > p ? "up" : "down";
   }
-  prevPrice = Object.fromEntries(d.rows.map(r => [r.code, r.price]));
+  prevPrice = Object.fromEntries(all.map(r => [r.code, r.price]));
   serverData = d;
   refresh();
   syncHistory(d);
@@ -373,7 +381,7 @@ function renderHeader() {
     return `${k} 묶음(${g.names.join(" + ")}): 합계 목표 ${pct(g.target)} · 실제 ${pct(g.actual)}`;
   }).join(" / ") + (gNames.length ? " — 이격률 · 매매금액은 묶음 합계 기준, 매매는 어느 종목으로 해도 됩니다 (각 행의 목표 비중 · 매매수량 = 그 종목으로만 맞출 때)" : "");
   document.getElementById("tiles").innerHTML = `
-    <div class="tile"><div class="label">총 평가액 (예수금 ${won(model.cash.amount)}원 포함)</div><div class="value num">${won(model.total)}<small> 원</small></div></div>
+    <div class="tile"><div class="label">총 평가액 (예수금 ${won(model.cash.amount)}원${model.cashLike.length ? ` · 현금성 ${won(model.cashLikeTotal)}원` : ""} 포함)</div><div class="value num">${won(model.total)}<small> 원</small></div></div>
     <div class="tile"><div class="label">종목 수</div><div class="value num">${rows.length}</div></div>
     <div class="tile"><div class="label">▲ 매수 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
     <div class="tile"><div class="label">▼ 매도 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
@@ -612,14 +620,23 @@ function renderTable(list) {
     `<td class="num ${c.cls || ""}${c.flash && moved[r.code] ? " flash-" + moved[r.code] : ""}">${c.f(r)}</td>`).join("")}</tr>`).join("")}</tbody>`;
   const sum = k => rows.reduce((s, r) => s + r[k], 0);
   const c = model.cash;
-  const foot = `<tfoot>
+  const fl = r => moved[r.code] ? " flash-" + moved[r.code] : "";
+  const cashLikeRows = model.cashLike.map(r => `
+    <tr class="cash">
+      <td class="num">${pct(0)}</td><td class="num">${pct(r.actual)}</td><td></td><td></td>
+      <td class="num">${signedWon(r.tradeAmt)}</td>
+      <td class="l">${esc(r.name)} <span class="sub">${esc(r.code)}</span><span class="grp" title="리밸런싱 대상은 아니지만 현재가로 평가해 총평가액에 포함 (예수금처럼 취급)">현금성</span></td>
+      <td class="num">${editBox("qty", r.code, r.qty, r.code in pending.qty)}</td>
+      <td class="num${fl(r)}">${won(r.price)}</td><td class="num${fl(r)}">${won(r.value)}</td></tr>`).join("");
+  const clSum = k => model.cashLike.reduce((s, r) => s + r[k], 0);
+  const foot = `<tfoot>${cashLikeRows}
     <tr class="cash">
       <td class="num">${pct(c.target)}</td><td class="num">${pct(c.actual)}</td><td></td><td></td>
       <td class="num">${signedWon(c.tradeAmt)}</td><td class="l">${esc(c.name)} <span class="sub">원</span></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
     <tr class="total">
-      <td class="num">${pct(sum("baseTarget") + c.target)}</td><td class="num">${pct(sum("actual") + c.actual)}</td><td></td><td></td>
-      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0) + c.tradeAmt)}</td><td class="l">합계</td><td></td><td></td>
+      <td class="num">${pct(sum("baseTarget") + c.target)}</td><td class="num">${pct(sum("actual") + clSum("actual") + c.actual)}</td><td></td><td></td>
+      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0) + clSum("tradeAmt") + c.tradeAmt)}</td><td class="l">합계</td><td></td><td></td>
       <td class="num">${won(model.total)}</td></tr></tfoot>`;
   const tbl = document.getElementById("tbl");
   tbl.innerHTML = head + body + foot;

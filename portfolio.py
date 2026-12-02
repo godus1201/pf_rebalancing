@@ -9,6 +9,8 @@
     CASH,예수금,0,1500000
 묶음: 같은 묶음 이름을 적은 종목들은 목표비중 합계로 관리한다 (예: 금현물 + 국제금 = 22.66%).
     묶음의 이격률 · 매매금액은 묶음 전체 기준이고, 매매는 그중 어느 종목으로 해도 된다.
+구분=현금성: 리밸런싱 대상은 아니지만 보유 중인 상품 (예: 머니마켓 ETF). 현재가로 평가해 총평가액에 넣고
+    예수금처럼 취급한다 (목표비중 0, 차트 · 지수 · 매수/매도 신호에서 제외).
 
     .venv/bin/python portfolio.py                       # 첫 번째 포트폴리오 -> portfolios/<id>.html
     .venv/bin/python portfolio.py my.csv -o out.html    # 다른 파일
@@ -44,6 +46,8 @@ TEMPLATE = BASE_DIR / "portfolio_template.html"
 REGISTRY = BASE_DIR / "portfolios.json"
 REQUIRED_COLUMNS = ["종목코드", "종목명", "목표비중", "보유수량"]
 GROUP_COLUMN = "묶음"     # 선택 컬럼: 같은 이름끼리 목표비중을 합쳐서 관리
+KIND_COLUMN = "구분"      # 선택 컬럼: "현금성" = 리밸런싱 대상 아닌 보유 상품 (예수금처럼 취급)
+CASH_LIKE = "현금성"
 WEIGHT_TOLERANCE = 0.01  # 목표비중 합계 허용 오차(%p)
 CASH_CODE = "CASH"       # 예수금 행의 종목코드 (보유수량 = 금액, 현재가 = 1)
 CASH_NAME = "예수금"
@@ -128,9 +132,13 @@ def load_portfolio(path: Path) -> pd.DataFrame:
         raise PortfolioError(f"필수 컬럼이 없습니다: {', '.join(missing)} (필요: {', '.join(REQUIRED_COLUMNS)})")
 
     df = df.dropna(how="all")
-    if GROUP_COLUMN not in df.columns:
-        df[GROUP_COLUMN] = ""
-    df[GROUP_COLUMN] = df[GROUP_COLUMN].fillna("").str.strip()
+    for col in (GROUP_COLUMN, KIND_COLUMN):
+        if col not in df.columns:
+            df[col] = ""
+        df[col] = df[col].fillna("").str.strip()
+    bad_kind = sorted(set(df[KIND_COLUMN]) - {"", CASH_LIKE})
+    if bad_kind:
+        raise PortfolioError(f"{KIND_COLUMN} 컬럼에는 '{CASH_LIKE}' 또는 빈칸만 쓸 수 있습니다: {', '.join(bad_kind)}")
     df["종목코드"] = df["종목코드"].str.strip().str.upper()
     df["종목명"] = df["종목명"].str.strip()
     if df["종목코드"].isna().any() or (df["종목코드"] == "").any():
@@ -144,9 +152,10 @@ def load_portfolio(path: Path) -> pd.DataFrame:
     df.loc[is_cash, "목표비중"] = df.loc[is_cash, "목표비중"].fillna("0")
     df.loc[is_cash, "종목명"] = df.loc[is_cash, "종목명"].fillna(CASH_NAME)
     df.loc[is_cash, GROUP_COLUMN] = ""        # 예수금은 묶음에 넣지 않음
+    df.loc[is_cash, KIND_COLUMN] = ""
     if not is_cash.any():
         df = pd.concat([df, pd.DataFrame([{"종목코드": CASH_CODE, "종목명": CASH_NAME, "목표비중": "0", "보유수량": "0",
-                                            GROUP_COLUMN: ""}])],
+                                            GROUP_COLUMN: "", KIND_COLUMN: ""}])],
                        ignore_index=True)
 
     df["목표비중"] = [_to_number(v, "목표비중", n) for v, n in zip(df["목표비중"], df["종목명"])]
@@ -157,12 +166,21 @@ def load_portfolio(path: Path) -> pd.DataFrame:
         raise PortfolioError(f"목표비중의 합이 100%가 아닙니다 (현재 {total:.2f}%).")
     if (df["보유수량"] < 0).any() or (df["목표비중"] < 0).any():
         raise PortfolioError("목표비중과 보유수량은 음수일 수 없습니다.")
+    cl = df[KIND_COLUMN] == CASH_LIKE
+    if (df.loc[cl, "목표비중"] != 0).any():
+        names = ", ".join(df.loc[cl & (df["목표비중"] != 0), "종목명"])
+        raise PortfolioError(f"{CASH_LIKE} 종목은 목표비중을 0으로 적으세요: {names}")
+    df.loc[cl, GROUP_COLUMN] = ""
     return df.reset_index(drop=True)
 
 
 def stock_codes(df: pd.DataFrame) -> list[str]:
-    """시세를 조회할 종목코드 (예수금 제외)"""
+    """시세를 조회할 종목코드 (예수금 제외, 현금성 포함)"""
     return [c for c in df["종목코드"] if c != CASH_CODE]
+
+
+def is_cash_like(df: pd.DataFrame) -> pd.Series:
+    return df[KIND_COLUMN] == CASH_LIKE
 
 
 def _fmt_qty(v: float) -> str:
@@ -355,11 +373,15 @@ def _num(v):
 
 def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
                   name: str = DEFAULT_NAME, pid: str | None = None, portfolios: list[dict] | None = None) -> dict:
-    rows = []
+    rows, cash_like = [], []
     cash = {"amount": 0.0, "target": 0.0}
     for r in df.itertuples(index=False):
         if r.종목코드 == CASH_CODE:
             cash = {"name": r.종목명, "amount": _num(r.보유수량), "target": _num(r.목표비중)}
+            continue
+        if r.구분 == CASH_LIKE:       # 현금성: 표 아래 예수금 옆에 따로 표시
+            cash_like.append({"code": r.종목코드, "name": r.종목명, "qty": _num(r.보유수량),
+                              "price": _num(r.현재가), "value": _num(r.평가액)})
             continue
         rows.append({
             "code": r.종목코드,
@@ -384,6 +406,7 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
         "threshold": threshold,
         "total": total,
         "cash": cash,
+        "cashLike": cash_like,
         "rows": rows,
     }
 
@@ -407,8 +430,10 @@ def render_html(payload: dict, out: Path, history: dict | None = None) -> None:
 
 def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
     cash = df[df["종목코드"] == CASH_CODE].iloc[0]
-    view = df[df["종목코드"] != CASH_CODE].sort_values("이격률", ascending=False, na_position="first")
-    print(f"\n총 평가액 {total:,.0f}원 (예수금 {cash['평가액']:,.0f}원 포함) · 기준 이격률 ±{threshold:g}%\n")
+    cl = df[is_cash_like(df)]
+    view = df[(df["종목코드"] != CASH_CODE) & ~is_cash_like(df)].sort_values("이격률", ascending=False, na_position="first")
+    extra = f" · {CASH_LIKE} {cl['평가액'].sum():,.0f}원" if len(cl) else ""
+    print(f"\n총 평가액 {total:,.0f}원 (예수금 {cash['평가액']:,.0f}원{extra} 포함) · 기준 이격률 ±{threshold:g}%\n")
     header = f"{'':2}{'목표':>7}{'실제':>8}{'이격률':>9}{'매매수량':>10}{'매매금액':>13}  {'현재가':>10}{'평가액':>13}  종목명"
     print(header)
     for r in view.itertuples(index=False):
@@ -417,6 +442,9 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
         grp = f"  [{r.묶음} 묶음]" if r.묶음 else ""
         print(f"{mark:2}{r.표시목표:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
               f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}{grp}")
+    for r in cl.itertuples(index=False):
+        print(f"{'':2}{0:>6.2f}%{r.실제비중:>7.2f}%{'':>9}{'':>10}"
+              f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}  [{CASH_LIKE}]")
     print(f"{'':2}{cash['목표비중']:>6.2f}%{cash['실제비중']:>7.2f}%{'':>9}{'':>10}"
           f"{cash['매매금액']:>13,.0f}  {'':>10}{cash['평가액']:>13,.0f}  {cash['종목명']}")
 

@@ -1,4 +1,5 @@
 [
   {"id": "mirae", "name": "미래에셋", "csv": "portfolios/mirae.csv"},
-  {"id": "kiwoom-pension", "name": "키움증권 연금저축", "csv": "portfolios/kiwoom-pension.csv"}
+  {"id": "kiwoom-pension", "name": "키움증권 연금저축(조)", "csv": "portfolios/kiwoom-pension.csv"},
+  {"id": "kiwoom-pension-park", "name": "키움증권 연금저축(박)", "csv": "portfolios/kiwoom-pension-park.csv"}
 ]
