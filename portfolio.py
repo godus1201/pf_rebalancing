@@ -1,0 +1,376 @@
+"""
+포트폴리오 리밸런싱 시각화
+
+portfolio.csv(종목코드, 종목명, 목표비중, 보유수량)를 읽어 kis_utils로 현재가를 조회하고
+실제비중 · 이격률 · 매매금액 · 매매수량을 계산해 HTML 리포트로 저장한다.
+
+예수금은 종목코드 CASH 행으로 적는다 (보유수량 = 금액(원), 목표비중은 보통 0).
+    CASH,예수금,0,1500000
+
+    .venv/bin/python portfolio.py                       # portfolio.csv -> portfolio.html
+    .venv/bin/python portfolio.py my.csv -o out.html    # 다른 파일
+    .venv/bin/python portfolio.py --threshold 15        # 매수/매도 기준 이격률(%) 변경
+
+계산식 (총평가액 = 종목 평가액 합 + 예수금)
+    평가액   = 보유수량 * 현재가
+    실제비중 = 평가액 / 총평가액
+    이격률   = (목표비중 - 실제비중) / 실제비중
+    매매금액 = (목표비중 - 실제비중) * 총평가액
+    매매수량 = 매매금액 / 현재가
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import os
+import math
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATE = BASE_DIR / "portfolio_template.html"
+REQUIRED_COLUMNS = ["종목코드", "종목명", "목표비중", "보유수량"]
+WEIGHT_TOLERANCE = 0.01  # 목표비중 합계 허용 오차(%p)
+CASH_CODE = "CASH"       # 예수금 행의 종목코드 (보유수량 = 금액, 현재가 = 1)
+CASH_NAME = "예수금"
+DEFAULT_NAME = "미래에셋"   # 화면에 표시할 포트폴리오 이름 (--name 으로 변경)
+_CSV_LOCK = threading.Lock()
+
+# KIS API 호출 제한 대응
+# 계좌/앱키마다 허용량이 달라(측정 결과 이 계정은 동시 1~2건 수준) 고정값 대신
+# 요청 시작 간격을 자동 조절한다: 거절(EGW00201)되면 늘리고, 성공하면 조금씩 줄인다.
+START_INTERVAL = 0.5   # 초기 요청 간격(초)
+MIN_INTERVAL = 0.05    # 가장 빠른 간격
+MAX_INTERVAL = 3.0     # 가장 느린 간격
+MAX_RETRY = 6
+MAX_WORKERS = 4        # 동시에 응답을 기다리는 최대 요청 수
+
+
+class PortfolioError(Exception):
+    """사용자에게 그대로 보여줄 수 있는 오류"""
+
+
+# ──────────────────────────────────────────────────────────────
+# 입력
+# ──────────────────────────────────────────────────────────────
+def _to_number(value, column: str, row_name: str) -> float:
+    text = "" if pd.isna(value) else str(value).strip().replace(",", "").replace("%", "")
+    try:
+        number = float(text)
+        if math.isnan(number) or math.isinf(number):
+            raise ValueError
+        return number
+    except ValueError:
+        raise PortfolioError(f"[{row_name}] {column} 값 '{value}'를 숫자로 읽을 수 없습니다.")
+
+
+def load_portfolio(path: Path) -> pd.DataFrame:
+    if not path.exists():
+        raise PortfolioError(f"포트폴리오 파일이 없습니다: {path}")
+    df = pd.read_csv(path, dtype=str, skipinitialspace=True, comment="#")
+    df.columns = [c.strip() for c in df.columns]
+    missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    if missing:
+        raise PortfolioError(f"필수 컬럼이 없습니다: {', '.join(missing)} (필요: {', '.join(REQUIRED_COLUMNS)})")
+
+    df = df.dropna(how="all")
+    df["종목코드"] = df["종목코드"].str.strip().str.upper()
+    df["종목명"] = df["종목명"].str.strip()
+    if df["종목코드"].isna().any() or (df["종목코드"] == "").any():
+        raise PortfolioError("종목코드가 비어 있는 행이 있습니다.")
+    dup = df[df["종목코드"].duplicated()]["종목코드"].tolist()
+    if dup:
+        raise PortfolioError(f"중복된 종목코드가 있습니다: {', '.join(dup)}")
+
+    # 예수금 행: 목표비중이 비어 있으면 0, 행이 없으면 0원으로 추가
+    is_cash = df["종목코드"] == CASH_CODE
+    df.loc[is_cash, "목표비중"] = df.loc[is_cash, "목표비중"].fillna("0")
+    df.loc[is_cash, "종목명"] = df.loc[is_cash, "종목명"].fillna(CASH_NAME)
+    if not is_cash.any():
+        df = pd.concat([df, pd.DataFrame([{"종목코드": CASH_CODE, "종목명": CASH_NAME, "목표비중": "0", "보유수량": "0"}])],
+                       ignore_index=True)
+
+    df["목표비중"] = [_to_number(v, "목표비중", n) for v, n in zip(df["목표비중"], df["종목명"])]
+    df["보유수량"] = [_to_number(v, "보유수량", n) for v, n in zip(df["보유수량"], df["종목명"])]
+
+    total = df["목표비중"].sum()
+    if abs(total - 100) > WEIGHT_TOLERANCE:
+        raise PortfolioError(f"목표비중의 합이 100%가 아닙니다 (현재 {total:.2f}%).")
+    if (df["보유수량"] < 0).any() or (df["목표비중"] < 0).any():
+        raise PortfolioError("목표비중과 보유수량은 음수일 수 없습니다.")
+    return df.reset_index(drop=True)
+
+
+def stock_codes(df: pd.DataFrame) -> list[str]:
+    """시세를 조회할 종목코드 (예수금 제외)"""
+    return [c for c in df["종목코드"] if c != CASH_CODE]
+
+
+def _fmt_qty(v: float) -> str:
+    return str(int(v)) if float(v).is_integer() else repr(float(v))
+
+
+def save_holdings(path: Path, qty: dict[str, float] | None = None, cash: float | None = None) -> None:
+    """화면에서 수정한 보유수량/예수금을 CSV에 저장 (다른 컬럼·주석·순서는 그대로 유지)."""
+    qty = {str(k).strip().upper(): float(v) for k, v in (qty or {}).items()}
+    for code, v in [*qty.items(), *([(CASH_CODE, cash)] if cash is not None else [])]:
+        if v is None or math.isnan(v) or v < 0:
+            raise PortfolioError(f"{code}: 0 이상의 숫자를 입력하세요.")
+
+    with _CSV_LOCK:
+        raw = path.read_text(encoding="utf-8")
+        bom = "\ufeff" if raw.startswith("\ufeff") else ""
+        rows = list(csv.reader(io.StringIO(raw.lstrip("\ufeff"))))
+        header = [h.strip() for h in rows[0]]
+        ci, ni, ti, qi = (header.index(c) for c in REQUIRED_COLUMNS)
+        found = set()
+        for row in rows[1:]:
+            if not row or row[0].lstrip().startswith("#") or len(row) <= max(ci, qi):
+                continue
+            code = row[ci].strip().upper()
+            if code in qty:
+                row[qi] = _fmt_qty(qty[code])
+                found.add(code)
+            elif code == CASH_CODE and cash is not None:
+                row[qi] = _fmt_qty(cash)
+                found.add(CASH_CODE)
+        missing = set(qty) - found
+        if missing:
+            raise PortfolioError(f"CSV에 없는 종목코드입니다: {', '.join(sorted(missing))}")
+        if cash is not None and CASH_CODE not in found:
+            new = [""] * len(header)
+            new[ci], new[ni], new[ti], new[qi] = CASH_CODE, CASH_NAME, "0", _fmt_qty(cash)
+            rows.append(new)
+
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerows(rows)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(bom + buf.getvalue(), encoding="utf-8")
+        os.replace(tmp, path)   # 원자적 교체: 읽는 쪽이 반쯤 쓴 파일을 보지 않도록
+
+
+# ──────────────────────────────────────────────────────────────
+# 현재가 조회 (kis_utils)
+# ──────────────────────────────────────────────────────────────
+class _AdaptiveLimiter:
+    """스레드 공용 요청 간격 제한기 (거절 시 간격 x1.5, 성공 시 x0.95)"""
+
+    def __init__(self):
+        self.interval = START_INTERVAL
+        self.lock = threading.Lock()
+        self.next_at = 0.0
+
+    def wait(self):
+        with self.lock:
+            now = time.monotonic()
+            slot = max(now, self.next_at)
+            self.next_at = slot + self.interval
+        if slot > now:
+            time.sleep(slot - now)
+
+    def rejected(self):
+        with self.lock:
+            self.interval = min(MAX_INTERVAL, self.interval * 1.5)
+            self.next_at = max(self.next_at, time.monotonic() + self.interval)
+
+    def accepted(self):
+        with self.lock:
+            self.interval = max(MIN_INTERVAL, self.interval * 0.95)
+
+
+_LIMITER = _AdaptiveLimiter()   # 학습된 간격을 조회 주기 간에 유지
+
+
+def _fetch_one(code: str) -> tuple[str, float | None, str | None]:
+    import kis_utils
+
+    msg = ""
+    for _ in range(MAX_RETRY):
+        _LIMITER.wait()
+        try:
+            df = kis_utils.price(code)
+            value = float(df.iloc[0]["stck_prpr"]) if not df.empty else 0.0
+            if value <= 0:
+                raise ValueError("현재가 없음")
+            _LIMITER.accepted()
+            return code, value, None
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if "EGW00201" in msg:   # 초당 거래건수 초과 → 간격 늘리고 재시도
+                _LIMITER.rejected()
+                continue
+            break
+    return code, None, _friendly(msg)
+
+
+def iter_prices(codes: list[str]):
+    """현재가를 받는 대로 (종목코드, 현재가 | None, 오류메시지 | None) 를 내보낸다."""
+    import kis_utils
+
+    kis_utils._get_access_token()  # 토큰 갱신이 필요하면 스레드 시작 전에 한 번만
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        for fut in as_completed([pool.submit(_fetch_one, c) for c in codes]):
+            yield fut.result()
+
+
+def fetch_prices(codes: list[str], progress: bool = True) -> dict[str, float]:
+    prices, failed = {}, {}
+    for i, (code, value, err) in enumerate(iter_prices(codes), 1):
+        if err:
+            failed[code] = err
+        else:
+            prices[code] = value
+        if progress:
+            print(f"\r  현재가 조회 {i}/{len(codes)}", end="", file=sys.stderr, flush=True)
+    if progress:
+        print(file=sys.stderr)
+
+    if failed:
+        lines = "\n".join(f"  - {c}: {m}" for c, m in failed.items())
+        raise PortfolioError(f"현재가를 가져오지 못한 종목이 있습니다.\n{lines}")
+    return prices
+
+
+def _friendly(msg: str) -> str:
+    if "EGW00201" in msg:
+        return "조회 요청이 너무 많습니다. 잠시 후 다시 시도하세요."
+    if "EGW00123" in msg or "EGW00121" in msg or "token" in msg.lower():
+        return "접근 토큰이 만료되었거나 유효하지 않습니다. `kis token`으로 재발급하세요."
+    if "appkey" in msg.lower() or "EGW00103" in msg or "EGW00105" in msg:
+        return "앱키/앱시크릿이 유효하지 않습니다. .env 설정을 확인하세요."
+    if "현재가 없음" in msg or "없는" in msg:
+        return "종목코드를 확인하세요 (시세 정보 없음)."
+    return "현재가 조회에 실패했습니다. 종목코드와 네트워크 상태를 확인하세요."
+
+
+# ──────────────────────────────────────────────────────────────
+# 계산
+# ──────────────────────────────────────────────────────────────
+def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, float]:
+    df = df.copy()
+    df["현재가"] = df["종목코드"].map({**prices, CASH_CODE: 1.0})
+    df["평가액"] = df["보유수량"] * df["현재가"]
+    total = float(df["평가액"].sum())
+    if total <= 0:
+        raise PortfolioError("총 평가액이 0입니다. 보유수량을 확인하세요.")
+
+    target = df["목표비중"] / 100
+    actual = df["평가액"] / total
+    df["실제비중"] = actual * 100
+    # 보유수량 0(신규 편입)인 경우 이격률은 정의되지 않으므로 NaN → 리포트에서 '신규'로 표시
+    df["이격률"] = ((target - actual) / actual.where(actual > 0)) * 100
+    df["매매금액"] = (target - actual) * total
+    df["매매수량"] = df["매매금액"] / df["현재가"]
+    return df, total
+
+
+def signal(dev: float, target: float, threshold: float) -> str:
+    if math.isnan(dev):
+        return "buy" if target > 0 else "hold"
+    if dev > threshold:
+        return "buy"
+    if dev < -threshold:
+        return "sell"
+    return "hold"
+
+
+# ──────────────────────────────────────────────────────────────
+# 출력
+# ──────────────────────────────────────────────────────────────
+def _num(v):
+    return None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 6)
+
+
+def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
+                  name: str = DEFAULT_NAME) -> dict:
+    rows = []
+    cash = {"amount": 0.0, "target": 0.0}
+    for r in df.itertuples(index=False):
+        if r.종목코드 == CASH_CODE:
+            cash = {"name": r.종목명, "amount": _num(r.보유수량), "target": _num(r.목표비중)}
+            continue
+        rows.append({
+            "code": r.종목코드,
+            "name": r.종목명,
+            "target": _num(r.목표비중),
+            "actual": _num(r.실제비중),
+            "dev": _num(r.이격률),
+            "tradeQty": _num(r.매매수량),
+            "tradeAmt": _num(r.매매금액),
+            "qty": _num(r.보유수량),
+            "price": _num(r.현재가),
+            "value": _num(r.평가액),
+            "signal": signal(r.이격률, r.목표비중, threshold),
+        })
+    return {
+        "name": name,
+        "asOf": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "source": source,
+        "threshold": threshold,
+        "total": total,
+        "cash": cash,
+        "rows": rows,
+    }
+
+
+def render_page(payload: dict | None, mode: str = "file") -> str:
+    """mode: "file"(HTML 파일) · "live"(portfolio_live.py) · "pages"(GitHub Pages)"""
+    data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    return (TEMPLATE.read_text(encoding="utf-8")
+            .replace("/*__DATA__*/null", data)
+            .replace('/*__MODE__*/"file"', json.dumps(mode)))
+
+
+def render_html(payload: dict, out: Path) -> None:
+    out.write_text(render_page(payload), encoding="utf-8")
+
+
+def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
+    cash = df[df["종목코드"] == CASH_CODE].iloc[0]
+    view = df[df["종목코드"] != CASH_CODE].sort_values("이격률", ascending=False, na_position="first")
+    print(f"\n총 평가액 {total:,.0f}원 (예수금 {cash['평가액']:,.0f}원 포함) · 기준 이격률 ±{threshold:g}%\n")
+    header = f"{'':2}{'목표':>7}{'실제':>8}{'이격률':>9}{'매매수량':>10}{'매매금액':>13}  {'현재가':>10}{'평가액':>13}  종목명"
+    print(header)
+    for r in view.itertuples(index=False):
+        mark = {"buy": "▲", "sell": "▼"}.get(signal(r.이격률, r.목표비중, threshold), " ")
+        dev = "신규" if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
+        print(f"{mark:2}{r.목표비중:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
+              f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}")
+    print(f"{'':2}{cash['목표비중']:>6.2f}%{cash['실제비중']:>7.2f}%{'':>9}{'':>10}"
+          f"{cash['매매금액']:>13,.0f}  {'':>10}{cash['평가액']:>13,.0f}  {cash['종목명']}")
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="포트폴리오 리밸런싱 차트 생성")
+    p.add_argument("csv", nargs="?", default=str(BASE_DIR / "portfolio.csv"), help="포트폴리오 CSV")
+    p.add_argument("-o", "--out", default=None, help="출력 HTML (기본: CSV와 같은 이름.html)")
+    p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
+    p.add_argument("--name", default=DEFAULT_NAME, help=f"포트폴리오 이름 (기본 {DEFAULT_NAME})")
+    args = p.parse_args(argv)
+
+    csv_path = Path(args.csv)
+    out = Path(args.out) if args.out else csv_path.with_suffix(".html")
+    try:
+        df = load_portfolio(csv_path)
+        prices = fetch_prices(stock_codes(df))
+        df, total = compute(df, prices)
+    except PortfolioError as e:
+        print(f"오류: {e}", file=sys.stderr)
+        return 1
+
+    print_table(df, total, args.threshold)
+    render_html(build_payload(df, total, args.threshold, csv_path.name, args.name), out)
+    print(f"\n리포트 저장: {out.resolve()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

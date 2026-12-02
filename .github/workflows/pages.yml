@@ -1,0 +1,70 @@
+name: 포트폴리오 페이지 갱신
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:          # Actions 탭에서 수동 실행
+  schedule:
+    # 평일 장중: 09:00–15:55 KST (= UTC 00:00–06:55) 5분마다
+    # GitHub 예약 실행은 몰릴 때 수 분 늦어질 수 있음
+    - cron: "*/5 0-6 * * 1-5"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Seoul
+      KIS_ENVIRONMENT: 실전투자
+      KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+      KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: KIS 앱키 확인
+        run: |
+          if [ -z "$KIS_APP_KEY" ] || [ -z "$KIS_APP_SECRET" ]; then
+            echo "::error::Settings → Secrets and variables → Actions 에 KIS_APP_KEY, KIS_APP_SECRET 을 등록하세요."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # KIS 접근 토큰(24시간 유효)을 실행마다 새로 발급하지 않도록 이전 토큰 재사용
+      - name: KIS 접근 토큰 캐시
+        uses: actions/cache@v4
+        with:
+          path: ~/.access_token
+          key: kis-token-${{ github.run_id }}
+          restore-keys: kis-token-
+
+      - name: 시세 조회 및 페이지 생성
+        run: python build_site.py --out _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

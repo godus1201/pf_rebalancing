@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>포트폴리오 리밸런싱</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff;
+    --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2;
+    --buy: #ec4647; --sell: #257de0; --hold: #ababab;
+    --buy-tint: rgba(236, 70, 71, .08); --sell-tint: rgba(37, 125, 224, .08);
+    --hover: rgba(0, 0, 0, .04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0b0b0b; --surface: #191919;
+      --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747;
+      --buy: #eb6263; --sell: #338ced; --hold: #5e5e5e;
+      --buy-tint: rgba(235, 98, 99, .12); --sell-tint: rgba(51, 140, 237, .12);
+      --hover: rgba(255, 255, 255, .05);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 28px 24px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h1 .h1-sub { font-size: 15px; font-weight: 400; color: var(--ink-2); }
+  h2 { font-size: 16px; margin: 0 0 2px; }
+  .sub { color: var(--ink-2); font-size: 13px; }
+  .card { background: var(--surface); border-radius: 12px; padding: 20px; margin-top: 16px; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* tiles */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 16px; }
+  .tile { background: var(--surface); border-radius: 12px; padding: 14px 16px; }
+  .tile .label { color: var(--ink-2); font-size: 12px; }
+  .tile .value { font-size: 24px; font-weight: 600; margin-top: 2px; }
+  .tile .value small { font-size: 13px; font-weight: 400; color: var(--ink-2); }
+
+  /* toolbar */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; }
+  .toolbar .label { color: var(--ink-2); font-size: 13px; margin-right: 4px; }
+  .seg { display: inline-flex; background: var(--surface); border-radius: 8px; padding: 3px; gap: 2px; }
+  .seg button { border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px;
+                padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--page); color: var(--ink); font-weight: 600; }
+
+  /* legend */
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; color: var(--ink-2); font-size: 12px; margin: 10px 0 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .sw-tick { width: 2px; height: 14px; display: inline-block; background: var(--ink); }
+
+  /* row chart */
+  .chart { display: grid; grid-template-columns: minmax(150px, 230px) 1fr 1fr 110px; }
+  .row > div:nth-child(2), .row > div:nth-child(3) { padding-left: 14px; padding-right: 14px; }
+  .chart .hdr { color: var(--ink-2); font-size: 12px; padding-bottom: 2px; }
+  .chart .hdr.r { text-align: right; }
+  .axis { position: relative; margin: 0 14px; height: 18px; color: var(--ink-2); font-size: 11px; border-bottom: 1px solid var(--axis); }
+  .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .axis span:first-child { transform: none; }
+  .axis span:last-child { transform: translateX(-100%); }
+  .row { display: contents; }
+  .row > div { padding: 5px 0; min-height: 30px; display: flex; align-items: center; }
+  .row:hover > div { background: var(--hover); }
+  .row.buy > div { background: var(--buy-tint); }
+  .row.sell > div { background: var(--sell-tint); }
+  .name { gap: 6px; padding-left: 8px !important; overflow: hidden; }
+  .name .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; color: #fff; }
+  .badge.buy { background: var(--buy); } .badge.sell { background: var(--sell); }
+  .track { position: relative; width: 100%; height: 18px; }
+  .gridline { position: absolute; top: -6px; bottom: -6px; width: 1px; background: var(--grid); }
+  .gridline.zero { background: var(--axis); }
+  .gridline.thr { background: none; border-left: 1px dashed var(--ink-2); opacity: .55; }
+  .bar { position: absolute; top: 3px; height: 12px; }
+  .bar.buy { background: var(--buy); } .bar.sell { background: var(--sell); } .bar.hold { background: var(--hold); }
+  .bar.pos { border-radius: 0 4px 4px 0; } .bar.neg { border-radius: 4px 0 0 4px; }
+  .tick { position: absolute; top: -1px; height: 20px; width: 2px; margin-left: -1px; background: var(--ink); }
+  .dlabel { position: absolute; top: 0; font-size: 11px; color: var(--ink); white-space: nowrap; line-height: 18px; }
+  .amt { justify-content: flex-end; padding-right: 8px !important; font-size: 13px; }
+
+  /* table */
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+  th { color: var(--ink-2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+  th.l, td.l { text-align: left; }
+  th.sortable { cursor: pointer; user-select: none; color: var(--ink); }
+  th.sortable:hover { text-decoration: underline; }
+  th .arrow { font-size: 10px; margin-left: 3px; color: var(--ink-2); }
+  tbody tr:hover td { background: var(--hover); }
+  tr.buy td { background: var(--buy-tint); }
+  tr.sell td { background: var(--sell-tint); }
+  tr.buy td.dev { color: var(--buy); font-weight: 600; }
+  tr.sell td.dev { color: var(--sell); font-weight: 600; }
+  tfoot td { font-weight: 600; border-bottom: 0; }
+  tfoot tr.cash td { font-weight: 400; border-top: 1px solid var(--axis); border-bottom: 1px solid var(--grid); }
+  tfoot tr.cash .sub { font-weight: 400; }
+  input.edit { width: 100px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
+               background: transparent; border: 1px solid var(--axis); border-radius: 6px; padding: 3px 7px; }
+  input.edit.cash { width: 150px; }
+  input.edit:hover { border-color: var(--ink-2); }
+  input.edit:focus { outline: 2px solid var(--sell); outline-offset: -1px; background: var(--surface); }
+  input.edit.pending { border-style: dashed; border-color: var(--sell); }
+  input.edit.bad { border-color: var(--buy); outline-color: var(--buy); }
+  .save { margin-left: 8px; font-size: 12px; }
+  .linkbtn { border: 0; background: none; padding: 0; margin-left: 6px; font: inherit; font-size: 12px; color: var(--sell); text-decoration: underline; cursor: pointer; }
+  .save.ok { color: #0aac23; } .save.err { color: var(--buy); } .save.busy, .save.local { color: var(--ink-2); }
+  @media (prefers-color-scheme: dark) { .save.ok { color: #53c556; } }
+
+  /* tooltip */
+  #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink);
+         border: 1px solid var(--grid); border-radius: 8px; padding: 10px 12px; font-size: 12px;
+         box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none; min-width: 210px; }
+  #tip b { display: block; font-size: 13px; margin-bottom: 4px; }
+  #tip .kv { display: flex; justify-content: space-between; gap: 16px; }
+  #tip .kv span:first-child { color: var(--ink-2); }
+
+  /* live */
+  .live { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12px; color: var(--ink-2); }
+  .live .dot { width: 8px; height: 8px; border-radius: 50%; background: #0aac23; }
+  .live.off .dot { background: #fbb315; }
+  .live.err { color: var(--buy); } .live.err .dot { background: var(--buy); }
+  @keyframes flash-up { from { background: rgba(236, 70, 71, .35); } to { background: transparent; } }
+  @keyframes flash-down { from { background: rgba(37, 125, 224, .35); } to { background: transparent; } }
+  .flash-up { animation: flash-up 1.6s ease-out; }
+  .flash-down { animation: flash-down 1.6s ease-out; }
+  .mv { font-size: 10px; margin-left: 3px; }
+  .mv.up { color: var(--buy); } .mv.down { color: var(--sell); }
+
+  @media (max-width: 800px) {
+    .chart { grid-template-columns: 120px 1fr 1fr; }
+    .chart .c-amt { display: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1><span id="pfName"></span> <span class="h1-sub">포트폴리오 리밸런싱</span></h1>
+  <div class="sub"><span id="meta"></span><span class="live" id="live" hidden><i class="dot"></i><span id="liveText"></span></span></div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="toolbar">
+    <span class="label">정렬</span>
+    <div class="seg" id="sortSeg">
+      <button data-key="dev"></button>
+      <button data-key="name"></button>
+    </div>
+  </div>
+
+  <section class="card">
+    <h2>비중과 이격률</h2>
+    <div class="sub" id="chartSub"></div>
+    <div class="legend" id="legend"></div>
+    <div class="chart" id="chart"></div>
+  </section>
+
+  <section class="card">
+    <h2>상세</h2>
+    <div class="sub">보유수량 · 예수금 칸을 눌러 바로 수정할 수 있습니다 (Enter 저장 · Esc 취소). 종목명 · 이격률 헤더를 누르면 정렬됩니다.<span class="save" id="save"></span> <button class="linkbtn" id="resetLocal" hidden>수정 내용 되돌리기</button></div>
+    <div class="tbl-wrap"><table id="tbl"></table></div>
+  </section>
+</main>
+<div id="tip" role="tooltip"></div>
+
+<script>
+let DATA = /*__DATA__*/null;
+// 실행 방식: "file"(HTML 파일) · "live"(portfolio_live.py 서버) · "pages"(GitHub Pages, data.json 주기 확인)
+const MODE = /*__MODE__*/"file";
+const LIVE = MODE === "live";
+const PAGES = MODE === "pages";
+const LOCAL_KEY = "pf-edits:" + location.pathname;   // Pages 모드: 화면 수정값을 이 브라우저에 보관
+
+// ── formatters ──────────────────────────────────────────────
+const nf0 = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
+const nf2 = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const won = v => nf0.format(Math.round(v));
+const signedWon = v => { const r = Math.round(v); return r === 0 ? "0" : (r > 0 ? "+" : "") + won(r); };
+const pct = v => nf2.format(v) + "%";
+const signedPct = v => v == null ? "신규" : (v > 0 ? "+" : "") + nf2.format(v) + "%";
+const qty2 = v => (v > 0 ? "+" : "") + nf2.format(v);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const SIG = { buy: "매수", sell: "매도", hold: "유지" };
+
+// ── state ───────────────────────────────────────────────────
+const state = { key: "dev", dir: "asc" };   // 기본: 이격률 낮은순
+
+// 이격률: 누를 때마다 낮은순 ↔ 높은순 (다른 정렬에서 넘어오면 낮은순부터) · 종목명: 항상 ㄱ→ㅎ
+function sortBy(key) {
+  if (key === "dev") state.dir = state.key === "dev" && state.dir === "asc" ? "desc" : "asc";
+  else state.dir = "asc";
+  state.key = key;
+  render();
+}
+let rows = [], T = 20;
+let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, total: 0, stockTotal: 0 };
+let serverData = null;                    // 서버(또는 파일)에서 받은 원본
+const pending = { qty: {}, cash: null };  // 저장 요청 후 서버 반영 전까지 화면에 유지할 수정값
+let tableDirty = false;                   // 입력 중이라 표 다시 그리기를 미룬 상태
+let wMax = 1, wStep = 1, dMax = 1, dStep = 1;
+let prevPrice = {};        // code -> 직전 현재가
+let moved = {};            // code -> "up" | "down"  (이번 갱신에서 바뀐 종목)
+
+function sorted() {
+  const m = state.dir === "asc" ? 1 : -1;
+  const devVal = r => r.dev == null ? Infinity : r.dev;   // 신규 편입은 최상위 매수
+  return [...rows].sort((a, b) => {
+    if (state.key === "name") return m * a.name.localeCompare(b.name, "ko");
+    const d = devVal(a) - devVal(b);
+    return d !== 0 && !Number.isNaN(d) ? m * d : a.name.localeCompare(b.name, "ko");
+  });
+}
+
+// ── scales ──────────────────────────────────────────────────
+function niceStep(max, target = 5) {
+  const raw = max / target, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 2.5, 5, 10].map(s => s * p).find(s => raw <= s);
+}
+const wx = v => (v / wMax) * 100;
+const dx = v => 50 + (Math.max(-dMax, Math.min(dMax, v)) / dMax) * 50;
+
+function computeScales() {
+  const wMaxRaw = Math.max(...rows.map(r => Math.max(r.target, r.actual)));
+  wStep = niceStep(wMaxRaw * 1.08, 4);
+  wMax = Math.ceil(wMaxRaw * 1.08 / wStep) * wStep;
+  // 이격률 축: 하한은 -100%(실제비중이 아무리 커도 그 아래로는 안 감), 상한은 무한대 →
+  // ±DEV_CAP 으로 잘라 ±기준선이 묻히지 않게 하고, 넘치는 값은 막대 끝에 ▶ 로 표시
+  const DEV_CAP = Math.max(100, T * 2);
+  const devAbs = Math.min(DEV_CAP, Math.max(T * 1.5, ...rows.filter(r => r.dev != null).map(r => Math.abs(r.dev))));
+  dStep = niceStep(devAbs, 2);
+  dMax = Math.ceil(devAbs * 1.05 / dStep) * dStep;
+}
+
+// ── 계산 (총평가액 = 종목 평가액 합 + 예수금) ──────────────
+function derive(d) {
+  const cash = { name: (d.cash && d.cash.name) || "예수금",
+                 amount: (d.cash && d.cash.amount) || 0, target: (d.cash && d.cash.target) || 0 };
+  const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.target, qty: r.qty, price: r.price }));
+  list.forEach(r => { r.value = r.qty * r.price; });
+  const stockTotal = list.reduce((s, r) => s + r.value, 0);
+  const total = stockTotal + cash.amount;
+  for (const r of list) {
+    const a = total > 0 ? r.value / total : 0, t = r.target / 100;
+    r.actual = a * 100;
+    r.dev = a > 0 ? (t - a) / a * 100 : null;          // 보유 0 → 신규
+    r.tradeAmt = (t - a) * total;
+    r.tradeQty = r.price ? r.tradeAmt / r.price : 0;
+    r.signal = r.dev == null ? (r.target > 0 ? "buy" : "hold")
+             : r.dev > T ? "buy" : r.dev < -T ? "sell" : "hold";
+  }
+  cash.actual = total > 0 ? cash.amount / total * 100 : 0;
+  cash.tradeAmt = (cash.target - cash.actual) / 100 * total;
+  return { rows: list, cash, total, stockTotal };
+}
+
+function applyPending(d) {
+  for (const r of d.rows) {
+    if (!(r.code in pending.qty)) continue;
+    if (r.qty === pending.qty[r.code]) delete pending.qty[r.code];   // 서버에 반영됨
+    else r.qty = pending.qty[r.code];
+  }
+  if (pending.cash != null) {
+    if (d.cash && d.cash.amount === pending.cash) pending.cash = null;
+    else d.cash = { ...(d.cash || {}), amount: pending.cash };
+  }
+}
+
+// 새 데이터 적용 (최초 1회 + 실시간 갱신마다)
+function setData(d) {
+  moved = {};
+  for (const r of d.rows) {
+    const p = prevPrice[r.code];
+    if (p != null && p !== r.price) moved[r.code] = r.price > p ? "up" : "down";
+  }
+  prevPrice = Object.fromEntries(d.rows.map(r => [r.code, r.price]));
+  serverData = d;
+  refresh();
+}
+
+// 원본 + 수정값으로 다시 계산해서 그림
+function refresh() {
+  const d = JSON.parse(JSON.stringify(serverData));
+  applyPending(d);
+  DATA = d; T = d.threshold;
+  model = derive(d); rows = model.rows;
+  if (PAGES) persistLocal();
+  computeScales();
+  renderHeader();
+  render();
+}
+
+// ── render: header / tiles ──────────────────────────────────
+function renderHeader() {
+  const name = DATA.name || "포트폴리오";
+  document.getElementById("pfName").textContent = name;
+  document.title = `${name} · 포트폴리오 리밸런싱`;
+  document.getElementById("meta").textContent =
+    `${DATA.asOf} 시세 기준 · 한국투자증권 현재가 · ${DATA.source}`;
+  const n = s => rows.filter(r => r.signal === s).length;
+  const buyAmt = rows.filter(r => r.signal === "buy").reduce((s, r) => s + r.tradeAmt, 0);
+  const sellAmt = rows.filter(r => r.signal === "sell").reduce((s, r) => s + r.tradeAmt, 0);
+  document.getElementById("tiles").innerHTML = `
+    <div class="tile"><div class="label">총 평가액 (예수금 ${won(model.cash.amount)}원 포함)</div><div class="value num">${won(model.total)}<small> 원</small></div></div>
+    <div class="tile"><div class="label">종목 수</div><div class="value num">${rows.length}</div></div>
+    <div class="tile"><div class="label">▲ 매수 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
+    <div class="tile"><div class="label">▼ 매도 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
+  document.getElementById("chartSub").textContent =
+    `막대 = 실제 비중, 검은 선 = 목표 비중 · 이격률 = (목표 − 실제) / 실제, 점선 = ±${T}%`;
+  document.getElementById("legend").innerHTML = `
+    <span><i class="sw" style="background:var(--buy)"></i>매수 (이격률 &gt; +${T}%)</span>
+    <span><i class="sw" style="background:var(--sell)"></i>매도 (이격률 &lt; −${T}%)</span>
+    <span><i class="sw" style="background:var(--hold)"></i>유지</span>
+    <span><i class="sw-tick"></i>목표 비중</span>`;
+}
+
+// ── render: row chart ───────────────────────────────────────
+function axisTicks(values, pos, fmt) {
+  return values.map(v => `<span style="left:${pos(v)}%">${fmt(v)}</span>`).join("");
+}
+function range(a, b, s) { const out = []; for (let v = a; v <= b + 1e-9; v += s) out.push(+v.toFixed(6)); return out; }
+
+function renderChart(list) {
+  const wTicks = range(0, wMax, wStep);
+  const dTicks = range(-dMax, dMax, dStep);
+  const wGrid = wTicks.map(v => `<i class="gridline${v === 0 ? " zero" : ""}" style="left:${wx(v)}%"></i>`).join("");
+  const dGrid = dTicks.map(v => `<i class="gridline${v === 0 ? " zero" : ""}" style="left:${dx(v)}%"></i>`).join("")
+    + `<i class="gridline thr" style="left:${dx(-T)}%"></i><i class="gridline thr" style="left:${dx(T)}%"></i>`;
+
+  let html = `
+    <div class="hdr"></div><div class="hdr" style="padding-left:14px">비중</div><div class="hdr" style="padding-left:14px">이격률</div><div class="hdr r c-amt">매매금액</div>
+    <div></div>
+    <div class="axis num">${axisTicks(wTicks, wx, v => v + "%")}</div>
+    <div class="axis num">${axisTicks(dTicks, dx, v => (v > 0 ? "+" : "") + v + "%")}</div>
+    <div class="c-amt"></div>`;
+
+  list.forEach((r, i) => {
+    const sig = r.signal;
+    // weight bullet: actual bar + target tick
+    const wBar = `<i class="bar pos ${sig}" style="left:0;width:${wx(r.actual)}%"></i>`;
+    const wTick = `<i class="tick" style="left:${wx(r.target)}%"></i>`;
+    // deviation diverging bar
+    let dBar, dLab = "";
+    if (r.dev == null) {
+      dBar = `<i class="bar pos buy" style="left:50%;width:50%"></i>`;
+      dLab = `<span class="dlabel" style="right:2px;color:#fff;padding-right:4px">신규</span>`;
+    } else {
+      const x = dx(r.dev), neg = r.dev < 0;
+      dBar = `<i class="bar ${neg ? "neg" : "pos"} ${sig}" style="left:${neg ? x : 50}%;width:${Math.abs(x - 50)}%"></i>`;
+      const clipped = Math.abs(r.dev) > dMax;
+      if (clipped) {          // 축 범위 밖: 막대 안쪽 끝에 실제 값 표시
+        dLab = neg
+          ? `<span class="dlabel num" style="left:2px;color:#fff;padding-left:4px">◀ ${signedPct(r.dev)}</span>`
+          : `<span class="dlabel num" style="right:2px;color:#fff;padding-right:4px">${signedPct(r.dev)} ▶</span>`;
+      } else if (sig !== "hold") {   // 선택적 라벨: 신호 종목만 값 표시
+        dLab = neg
+          ? `<span class="dlabel num" style="right:${100 - x}%;padding-right:4px">${signedPct(r.dev)}</span>`
+          : `<span class="dlabel num" style="left:${x}%;padding-left:4px">${signedPct(r.dev)}</span>`;
+      }
+    }
+    const badge = sig === "hold" ? "" : `<span class="badge ${sig}">${sig === "buy" ? "▲ 매수" : "▼ 매도"}</span>`;
+    html += `
+      <div class="row ${sig}" data-i="${rows.indexOf(r)}">
+        <div class="name"><span class="t" title="${esc(r.name)}">${esc(r.name)}</span>${badge}</div>
+        <div><div class="track">${wGrid}${wBar}${wTick}</div></div>
+        <div><div class="track">${dGrid}${dBar}${dLab}</div></div>
+        <div class="amt num c-amt${moved[r.code] ? " flash-" + moved[r.code] : ""}">${signedWon(r.tradeAmt)}</div>
+      </div>`;
+  });
+  document.getElementById("chart").innerHTML = html;
+}
+
+// ── render: table ───────────────────────────────────────────
+const COLS = [
+  { k: "target", h: "목표 비중", f: r => pct(r.target) },
+  { k: "actual", h: "실제 비중", f: r => pct(r.actual) },
+  { k: "dev", h: "이격률", f: r => signedPct(r.dev), cls: "dev", sort: "dev" },
+  { k: "tradeQty", h: "매매(수량)", f: r => qty2(r.tradeQty) },
+  { k: "tradeAmt", h: "매매(금액)", f: r => signedWon(r.tradeAmt) },
+  { k: "name", h: "종목명", f: r => `${esc(r.name)} <span class="sub">${esc(r.code)}</span>`, cls: "l", sort: "name" },
+  { k: "qty", h: "보유수량", f: r => editBox("qty", r.code, r.qty, r.code in pending.qty) },
+  { k: "price", h: "현재가", f: r => won(r.price) + (moved[r.code] ? `<span class="mv ${moved[r.code]}">${moved[r.code] === "up" ? "▲" : "▼"}</span>` : ""), flash: true },
+  { k: "value", h: "평가액", f: r => won(r.value), flash: true },
+];
+
+function editBox(kind, code, value, isPending) {
+  return `<input class="edit${kind === "cash" ? " cash" : ""}${isPending ? " pending" : ""}" inputmode="numeric"
+    data-kind="${kind}" data-code="${esc(code)}" data-raw="${value}" value="${nf0.format(value)}"
+    aria-label="${kind === "cash" ? "예수금" : "보유수량"}">`;
+}
+function isEditing() {
+  const a = document.activeElement;
+  return !!(a && a.matches && a.matches("#tbl input.edit"));
+}
+
+function renderTable(list) {
+  if (isEditing()) { tableDirty = true; return; }   // 입력 중에는 그 칸을 지우지 않도록 보류
+  tableDirty = false;
+  const arrow = c => !c.sort ? "" :
+    `<span class="arrow">${state.key === c.sort ? (state.dir === "asc" ? "▲" : "▼") : c.sort === "dev" ? "↕" : "▲"}</span>`;
+  const head = `<thead><tr>${COLS.map(c =>
+    `<th class="${c.cls === "l" ? "l " : ""}${c.sort ? "sortable" : ""}" ${c.sort ? `data-sort="${c.sort}"` : ""}>${c.h}${arrow(c)}</th>`).join("")}</tr></thead>`;
+  const body = `<tbody>${list.map(r => `<tr class="${r.signal}" data-i="${rows.indexOf(r)}">${COLS.map(c =>
+    `<td class="num ${c.cls || ""}${c.flash && moved[r.code] ? " flash-" + moved[r.code] : ""}">${c.f(r)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  const sum = k => rows.reduce((s, r) => s + r[k], 0);
+  const c = model.cash;
+  const foot = `<tfoot>
+    <tr class="cash">
+      <td class="num">${pct(c.target)}</td><td class="num">${pct(c.actual)}</td><td></td><td></td>
+      <td class="num">${signedWon(c.tradeAmt)}</td><td class="l">${esc(c.name)} <span class="sub">원</span></td><td></td><td></td>
+      <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
+    <tr class="total">
+      <td class="num">${pct(sum("target") + c.target)}</td><td class="num">${pct(sum("actual") + c.actual)}</td><td></td><td></td>
+      <td class="num">${signedWon(sum("tradeAmt") + c.tradeAmt)}</td><td class="l">합계</td><td></td><td></td>
+      <td class="num">${won(model.total)}</td></tr></tfoot>`;
+  const tbl = document.getElementById("tbl");
+  tbl.innerHTML = head + body + foot;
+  tbl.querySelectorAll("th.sortable").forEach(th => th.addEventListener("click", () => {
+    sortBy(th.dataset.sort);
+  }));
+}
+
+// ── tooltip ─────────────────────────────────────────────────
+const tip = document.getElementById("tip");
+function showTip(r, ev) {
+  const kv = (k, v) => `<div class="kv"><span>${k}</span><span class="num">${v}</span></div>`;
+  tip.innerHTML = `<b>${esc(r.name)} <span class="sub">${esc(r.code)}</span></b>` +
+    kv("신호", SIG[r.signal]) + kv("목표 / 실제 비중", `${pct(r.target)} / ${pct(r.actual)}`) +
+    kv("이격률", signedPct(r.dev)) + kv("매매수량", qty2(r.tradeQty) + "주") +
+    kv("매매금액", signedWon(r.tradeAmt) + "원") + kv("보유수량", nf0.format(r.qty) + "주") +
+    kv("현재가", won(r.price) + "원") + kv("평가액", won(r.value) + "원");
+  tip.style.display = "block";
+  moveTip(ev);
+}
+function moveTip(ev) {
+  const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + pad, y = ev.clientY + pad;
+  if (x + w > innerWidth - 8) x = ev.clientX - w - pad;
+  if (y + h > innerHeight - 8) y = ev.clientY - h - pad;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+document.getElementById("chart").addEventListener("mousemove", ev => {
+  const cell = ev.target.closest(".row > div");
+  const row = cell && cell.parentElement;
+  if (!row || !row.dataset.i) { tip.style.display = "none"; return; }
+  if (tip.dataset.i !== row.dataset.i || tip.style.display === "none") {
+    tip.dataset.i = row.dataset.i; showTip(rows[+row.dataset.i], ev);
+  } else moveTip(ev);
+});
+document.getElementById("chart").addEventListener("mouseleave", () => { tip.style.display = "none"; });
+
+// ── sort controls ───────────────────────────────────────────
+document.querySelectorAll("#sortSeg button").forEach(b => b.addEventListener("click", () => {
+  sortBy(b.dataset.key);
+}));
+
+function render() {
+  const list = sorted();
+  document.querySelectorAll("#sortSeg button").forEach(b => {
+    const on = b.dataset.key === state.key;
+    b.setAttribute("aria-pressed", on);
+    b.textContent = b.dataset.key === "dev"
+      ? (on && state.dir === "desc" ? "이격률 높은순 ▼" : "이격률 낮은순 ▲")
+      : "종목명 ㄱ→ㅎ";
+  });
+  renderChart(list);
+  renderTable(list);
+}
+// ── 보유수량 · 예수금 편집 ─────────────────────────────────
+function setSave(kind, text) {
+  const el = document.getElementById("save");
+  el.className = "save " + kind; el.textContent = text ? "· " + text : "";
+}
+function parseNum(text) {
+  const t = String(text).replace(/[,\s원주]/g, "");
+  if (!/^\d+$/.test(t)) return null;   // 0 이상의 정수만
+  return Number(t);
+}
+function commit(inp) {
+  const v = parseNum(inp.value);
+  if (v == null) {
+    inp.classList.add("bad");
+    inp.value = nf0.format(+inp.dataset.raw);
+    setSave("err", "0 이상의 정수를 입력하세요.");
+    return;
+  }
+  inp.classList.remove("bad");
+  if (v === +inp.dataset.raw) { inp.value = nf0.format(v); return; }   // 변경 없음
+  const body = inp.dataset.kind === "cash" ? { cash: v } : { qty: { [inp.dataset.code]: v } };
+  if (inp.dataset.kind === "cash") pending.cash = v; else pending.qty[inp.dataset.code] = v;
+  tableDirty = true;
+  refresh();
+  save(body);
+}
+function hasPending() { return pending.cash != null || Object.keys(pending.qty).length > 0; }
+function persistLocal() {
+  try {
+    if (hasPending()) localStorage.setItem(LOCAL_KEY, JSON.stringify(pending));
+    else localStorage.removeItem(LOCAL_KEY);
+  } catch (e) { /* 저장소 사용 불가 → 화면 계산만 */ }
+  document.getElementById("resetLocal").hidden = !hasPending();
+}
+function loadLocal() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null");
+    if (saved) { Object.assign(pending.qty, saved.qty || {}); pending.cash = saved.cash ?? null; }
+  } catch (e) { /* 무시 */ }
+}
+document.getElementById("resetLocal").addEventListener("click", () => {
+  pending.qty = {}; pending.cash = null;
+  tableDirty = true; refresh();
+  setSave("ok", "portfolio.csv 값으로 되돌렸습니다");
+});
+
+async function save(body) {
+  if (PAGES) {
+    setSave("local", "이 브라우저에만 저장됨 · 모두에게 반영하려면 GitHub의 portfolio.csv 수정");
+    return;
+  }
+  if (!LIVE) { setSave("local", "파일로 열려 있어 화면에서만 계산됩니다 (저장하려면 portfolio_live.py 로 여세요)"); return; }
+  setSave("busy", "저장 중…");
+  try {
+    const res = await fetch("api/holdings", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (!j.ok) throw new Error(j.error);
+    // 저장 완료 → 이제 서버 값이 기준. (그 사이 같은 칸을 또 고쳤으면 그 값은 유지)
+    if (body.cash != null && pending.cash === body.cash) pending.cash = null;
+    for (const [code, v] of Object.entries(body.qty || {})) if (pending.qty[code] === v) delete pending.qty[code];
+    tableDirty = true;
+    refresh();
+    setSave("ok", `${j.savedAt} 저장됨 (portfolio.csv)`);
+  } catch (e) {
+    if (body.cash != null) pending.cash = null;          // 실패 → 서버 값으로 되돌림
+    for (const code in (body.qty || {})) delete pending.qty[code];
+    tableDirty = true;
+    refresh();
+    setSave("err", "저장 실패 · " + (e.message || "서버에 연결할 수 없습니다"));
+  }
+}
+const tbl = document.getElementById("tbl");
+tbl.addEventListener("focusin", e => { if (e.target.matches("input.edit")) e.target.select(); });
+tbl.addEventListener("change", e => { if (e.target.matches("input.edit")) commit(e.target); });
+tbl.addEventListener("keydown", e => {
+  if (!e.target.matches("input.edit")) return;
+  if (e.key === "Enter") e.target.blur();
+  if (e.key === "Escape") { e.target.value = nf0.format(+e.target.dataset.raw); e.target.classList.remove("bad"); e.target.blur(); }
+});
+tbl.addEventListener("focusout", () => {
+  // 다른 입력칸으로 옮겨간 경우(Tab)는 계속 보류, 표 밖으로 나가면 미뤄둔 갱신 반영
+  setTimeout(() => { if (tableDirty && !isEditing()) renderTable(sorted()); }, 0);
+});
+
+// ── live (portfolio_live.py 로 열었을 때) ───────────────────
+function setStatus(st) {
+  const el = document.getElementById("live");
+  el.hidden = false;
+  el.className = "live" + (st.ok ? "" : st.offline ? " off" : " err");
+  document.getElementById("liveText").textContent = st.ok
+    ? (st.text || `실시간 · ${st.checkedAt} 전 종목 확인 (한 바퀴 ${st.cycle}초)`)
+    : st.error;
+}
+if (PAGES) loadLocal();
+if (DATA) setData(DATA);
+if (PAGES) {
+  // GitHub Actions 가 장중 약 5분마다 data.json 을 새로 배포 → 1분마다 확인해서 바뀌면 화면 갱신
+  const pagesStatus = (ok, msg) => setStatus(ok
+    ? { ok: true, text: `자동 갱신 (GitHub Actions · 장중 약 5분 간격) · ${new Date().toTimeString().slice(0, 8)} 확인` }
+    : { ok: false, error: msg });
+  pagesStatus(true);
+  setInterval(async () => {
+    try {
+      const res = await fetch(`data.json?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      const d = await res.json();
+      if (!DATA || d.asOf !== serverData.asOf) setData(d);
+      pagesStatus(true);
+    } catch (e) {
+      pagesStatus(false, "새 시세 확인 실패 · 1분 후 다시 시도");
+    }
+  }, 60000);
+}
+if (LIVE) {
+  const es = new EventSource("events");
+  es.addEventListener("data", e => setData(JSON.parse(e.data)));
+  es.addEventListener("status", e => setStatus(JSON.parse(e.data)));
+  es.onerror = () => setStatus({ ok: false, offline: true, error: "서버 연결 끊김 · 재연결 중…" });
+}
+</script>
+</body>
+</html>
