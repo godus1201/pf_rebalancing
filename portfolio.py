@@ -16,12 +16,12 @@
     .venv/bin/python portfolio.py my.csv -o out.html    # 다른 파일
     .venv/bin/python portfolio.py --threshold 15        # 매수/매도 기준 이격률(%) 변경
 
-계산식 (총평가액 = 종목 평가액 합 + 예수금)
+계산식 (투자평가액 = 종목 평가액 합, 예수금 · 현금성 제외 / 총평가액 = 투자평가액 + 현금성 + 예수금)
     평가액   = 보유수량 * 현재가
-    실제비중 = 평가액 / 총평가액
+    실제비중 = 평가액 / 투자평가액
     이격률   = (실제비중 - 목표비중) / 목표비중   (+ 초과 보유 → 매도, − 부족 → 매수)
     (묶음 종목: 실제·목표비중을 묶음 합계로 계산, 각 종목의 목표 = 묶음 목표 - 나머지 종목 실제비중)
-    매매금액 = (목표비중 - 실제비중) * 총평가액
+    매매금액 = (목표비중 - 실제비중) * 투자평가액
     매매수량 = 매매금액 / 현재가
 """
 from __future__ import annotations
@@ -168,6 +168,8 @@ def load_portfolio(path: Path) -> pd.DataFrame:
         raise PortfolioError(f"목표비중의 합이 100%가 아닙니다 (현재 {total:.2f}%).")
     if (df["보유수량"] < 0).any() or (df["목표비중"] < 0).any():
         raise PortfolioError("목표비중과 보유수량은 음수일 수 없습니다.")
+    if (df.loc[is_cash, "목표비중"] != 0).any():
+        raise PortfolioError("예수금 목표비중은 0으로 적으세요 (비중은 예수금을 뺀 종목 평가액 기준).")
     cl = df[KIND_COLUMN] == CASH_LIKE
     if (df.loc[cl, "목표비중"] != 0).any():
         names = ", ".join(df.loc[cl & (df["목표비중"] != 0), "종목명"])
@@ -330,26 +332,28 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
     df = df.copy()
     df["현재가"] = df["종목코드"].map({**prices, CASH_CODE: 1.0})
     df["평가액"] = df["보유수량"] * df["현재가"]
-    total = float(df["평가액"].sum())
-    if total <= 0:
-        raise PortfolioError("총 평가액이 0입니다. 보유수량을 확인하세요.")
+    total = float(df["평가액"].sum())                       # 총평가액 (예수금 · 현금성 포함)
+    invested = (df["종목코드"] != CASH_CODE) & ~is_cash_like(df)
+    base = float(df.loc[invested, "평가액"].sum())          # 투자평가액: 비중 · 매매금액의 기준
+    if base <= 0:
+        raise PortfolioError("종목 평가액이 0입니다. 보유수량을 확인하세요.")
 
     target = df["목표비중"] / 100
-    actual = df["평가액"] / total
-    df["실제비중"] = actual * 100
+    actual = (df["평가액"] / base).where(invested, 0.0)   # 예수금 · 현금성은 비중 계산에서 제외
+    df["실제비중"] = (actual * 100).where(invested)
     # 목표비중 0(편출 대상)인 경우 이격률은 정의되지 않으므로 NaN
     dev = ((actual - target) / target.where(target > 0)) * 100
-    amount = (target - actual) * total
+    amount = ((target - actual) * base).where(invested)
     eff = target.copy()   # 화면에 보여줄 목표비중 (묶음 종목은 아래에서 다시 계산)
     # 묶음: 묶음 합계 기준으로 이격률 · 매매금액 계산 (매매는 묶음 안의 어느 종목으로 해도 됨)
     grouped = df[(df[GROUP_COLUMN] != "") & (df["종목코드"] != CASH_CODE)]
     for _, idx in grouped.groupby(GROUP_COLUMN).groups.items():
         t_sum, a_sum = target[idx].sum(), actual[idx].sum()
         dev[idx] = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
-        amount[idx] = (t_sum - a_sum) * total
+        amount[idx] = (t_sum - a_sum) * base
         eff[idx] = (t_sum - (a_sum - actual[idx])).clip(lower=0)   # 이 종목으로만 맞출 때의 목표
     df["표시목표"] = eff * 100
-    df["이격률"] = dev
+    df["이격률"] = dev.where(invested)
     df["매매금액"] = amount
     df["매매수량"] = df["매매금액"] / df["현재가"]
     return df, total
@@ -435,7 +439,9 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
     cl = df[is_cash_like(df)]
     view = df[(df["종목코드"] != CASH_CODE) & ~is_cash_like(df)].sort_values("이격률", ascending=False, na_position="first")
     extra = f" · {CASH_LIKE} {cl['평가액'].sum():,.0f}원" if len(cl) else ""
-    print(f"\n총 평가액 {total:,.0f}원 (예수금 {cash['평가액']:,.0f}원{extra} 포함) · 기준 이격률 ±{threshold:g}%\n")
+    base = view["평가액"].sum()
+    print(f"\n총 평가액 {total:,.0f}원 (예수금 {cash['평가액']:,.0f}원{extra} 포함) · 비중 기준 종목 평가액 {base:,.0f}원"
+          f" · 기준 이격률 ±{threshold:g}%\n")
     header = f"{'':2}{'목표':>7}{'실제':>8}{'이격률':>9}{'매매수량':>10}{'매매금액':>13}  {'현재가':>10}{'평가액':>13}  종목명"
     print(header)
     for r in view.itertuples(index=False):
@@ -445,10 +451,8 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
         print(f"{mark:2}{r.표시목표:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
               f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}{grp}")
     for r in cl.itertuples(index=False):
-        print(f"{'':2}{0:>6.2f}%{r.실제비중:>7.2f}%{'':>9}{'':>10}"
-              f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}  [{CASH_LIKE}]")
-    print(f"{'':2}{cash['목표비중']:>6.2f}%{cash['실제비중']:>7.2f}%{'':>9}{'':>10}"
-          f"{cash['매매금액']:>13,.0f}  {'':>10}{cash['평가액']:>13,.0f}  {cash['종목명']}")
+        print(f"{'':2}{'':>7}{'':>8}{'':>9}{'':>10}{'':>13}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}  [{CASH_LIKE}]")
+    print(f"{'':2}{'':>7}{'':>8}{'':>9}{'':>10}{'':>13}  {'':>10}{cash['평가액']:>13,.0f}  {cash['종목명']}")
 
 
 def main(argv=None) -> int:
