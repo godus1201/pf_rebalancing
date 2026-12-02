@@ -37,7 +37,8 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="GitHub Pages용 포트폴리오 페이지 생성")
     p.add_argument("--registry", default=str(pf.REGISTRY), help="포트폴리오 목록 (기본 portfolios.json)")
     p.add_argument("--out", default=str(pf.BASE_DIR / "_site"), help="출력 폴더 (기본 _site)")
-    p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
+    p.add_argument("--threshold", type=float, default=pf.DEFAULT_THRESHOLD,
+                   help=f"매수/매도 표시 기준 이격률 %% (기본 {pf.DEFAULT_THRESHOLD:g})")
     args = p.parse_args(argv)
 
     out = Path(args.out)
@@ -52,14 +53,21 @@ def main(argv=None) -> int:
         return 1
 
     closes = pf_history.load_closes(codes, log=lambda m: print(m, file=sys.stderr))
-    tabs = [{"id": it["id"], "name": it["name"]} for it in registry]
-    out.mkdir(parents=True, exist_ok=True)
+    # 1단계: 모든 포트폴리오 계산 → 탭에 리밸런싱 필요 여부를 함께 표시
+    results = {}
     for it in registry:
         try:
-            calc, total = pf.compute(frames[it["id"]], prices)
+            results[it["id"]] = pf.compute(frames[it["id"]], prices)
         except pf.PortfolioError as e:
             print(f"오류 [{it['name']}]: {e}", file=sys.stderr)
             return 1
+    tabs = [{"id": it["id"], "name": it["name"], **pf.rebalance_summary(results[it["id"]][0], args.threshold)}
+            for it in registry]
+
+    # 2단계: 포트폴리오별 페이지
+    out.mkdir(parents=True, exist_ok=True)
+    for it in registry:
+        calc, total = results[it["id"]]
         try:
             hist = pf_history.build_index(frames[it["id"]], closes)
         except Exception as e:  # noqa: BLE001 — 지수 차트가 없어도 페이지는 만든다

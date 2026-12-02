@@ -266,7 +266,8 @@ def main(argv=None) -> int:
     p.add_argument("csv", nargs="?", default=None, help="포트폴리오 CSV (기본: portfolios.json 첫 번째)")
     p.add_argument("--interval", type=float, default=5.0,
                    help="한 바퀴(전 종목) 최소 조회 주기(초, 기본 5) · 종목이 많으면 KIS 호출 한도 때문에 더 걸림")
-    p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
+    p.add_argument("--threshold", type=float, default=pf.DEFAULT_THRESHOLD,
+                   help=f"매수/매도 표시 기준 이격률 %% (기본 {pf.DEFAULT_THRESHOLD:g})")
     p.add_argument("--name", default=None, help="포트폴리오 이름 (기본: portfolios.json 의 이름)")
     p.add_argument("--host", default="127.0.0.1", help="바인딩 주소 (기본 127.0.0.1)")
     p.add_argument("--port", type=int, default=8765, help="포트 (기본 8765)")

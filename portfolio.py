@@ -52,6 +52,7 @@ KIND_COLUMN = "구분"      # 선택 컬럼: "현금성" = 리밸런싱 대상 �
 CASH_LIKE = "현금성"
 SOURCE_COLUMN = "목표출처"  # 선택 컬럼: "<포트폴리오 id>:<종목코드>+<종목코드>" → 그 실제비중 합을 목표비중으로
 WEIGHT_TOLERANCE = 0.01  # 목표비중 합계 허용 오차(%p)
+DEFAULT_THRESHOLD = 15.0  # 리밸런싱 기준 이격률 ±% (넘으면 매수/매도 표시)
 CASH_CODE = "CASH"       # 예수금 행의 종목코드 (보유수량 = 금액, 현재가 = 1)
 CASH_NAME = "예수금"
 DEFAULT_NAME = "포트폴리오"   # portfolios.json 에 없는 CSV의 기본 이름
@@ -436,6 +437,21 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
     return df, total
 
 
+def rebalance_summary(calc: pd.DataFrame, threshold: float) -> dict:
+    """리밸런싱이 필요한 종목 수 (묶음은 한 번만 셈) → 포트폴리오 탭 표시용"""
+    st = calc[(calc["종목코드"] != CASH_CODE) & ~is_cash_like(calc)]
+    seen, out = set(), {"buy": 0, "sell": 0}
+    for g, d, a in zip(st[GROUP_COLUMN], st["이격률"], st["실제비중"]):
+        if g:
+            if g in seen:
+                continue
+            seen.add(g)
+        s = signal(d, a, threshold)
+        if s in out:
+            out[s] += 1
+    return out
+
+
 def signal(dev: float, actual: float, threshold: float) -> str:
     """이격률 = (실제 - 목표) / 목표 → 기준보다 많이 보유하면 매도, 적게 보유하면 매수"""
     if math.isnan(dev):                      # 목표 0: 보유 중이면 전량 매도
@@ -537,7 +553,8 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="포트폴리오 리밸런싱 차트 생성")
     p.add_argument("csv", nargs="?", default=None, help="포트폴리오 CSV (기본: portfolios.json 첫 번째)")
     p.add_argument("-o", "--out", default=None, help="출력 HTML (기본: CSV와 같은 이름.html)")
-    p.add_argument("--threshold", type=float, default=20.0, help="매수/매도 표시 기준 이격률 %% (기본 20)")
+    p.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
+                   help=f"매수/매도 표시 기준 이격률 %% (기본 {DEFAULT_THRESHOLD:g})")
     p.add_argument("--name", default=None, help="포트폴리오 이름 (기본: portfolios.json 의 이름)")
     args = p.parse_args(argv)
 

@@ -142,6 +142,11 @@
   .pf-nav a { color: var(--ink-2); text-decoration: none; font-size: 13px; padding: 6px 12px; border-radius: 6px; }
   .pf-nav a:hover { color: var(--ink); }
   .pf-nav a[aria-current="page"] { background: var(--page); color: var(--ink); font-weight: 600; }
+  .pf-nav a { display: inline-flex; align-items: center; gap: 5px; }
+  .pf-nav a.need { color: var(--ink); }
+  .pf-nav .badge { font-size: 10px; padding: 0 5px; line-height: 16px; }
+  .pf-nav .pf-sum { margin-left: auto; align-self: center; padding: 0 8px; font-size: 12px; color: var(--ink-2); }
+  .pf-nav .pf-sum b { color: var(--ink); }
   .grp { flex: none; font-size: 11px; color: var(--ink-2); border: 1px solid var(--axis); border-radius: 4px; padding: 0 5px; margin-left: 4px; font-weight: 400; }
   #groupNote, #linkNote { margin: 2px 0 10px; }
 
@@ -373,8 +378,18 @@ function renderHeader() {
   const tabs = DATA.portfolios || [];
   const nav = document.getElementById("pfNav");
   nav.hidden = !(PAGES && tabs.length > 1);
-  if (!nav.hidden) nav.innerHTML = tabs.map(p =>
-    `<a href="../${encodeURIComponent(p.id)}/"${p.id === DATA.id ? ' aria-current="page"' : ""}>${esc(p.name)}</a>`).join("");
+  if (!nav.hidden) {
+    // 리밸런싱 필요(매수 · 매도 대상 종목 수)를 탭마다 표시. 지금 보는 포트폴리오는 화면 계산(수정값 반영) 기준
+    const st = tabs.map(p => p.id === DATA.id ? { ...p, buy: n("buy"), sell: n("sell") } : p);
+    const need = st.filter(p => (p.buy || 0) + (p.sell || 0) > 0).length;
+    nav.innerHTML = st.map(p => {
+      const b = p.buy || 0, s = p.sell || 0, on = b + s > 0;
+      const badges = (b ? `<span class="badge buy" title="매수 대상 ${b}종목">▲${b}</span>` : "") +
+                     (s ? `<span class="badge sell" title="매도 대상 ${s}종목">▼${s}</span>` : "");
+      return `<a href="../${encodeURIComponent(p.id)}/" class="${on ? "need" : ""}"${p.id === DATA.id ? ' aria-current="page"' : ""}` +
+        ` aria-label="${esc(p.name)}${on ? ` · 리밸런싱 필요 (매수 ${b} · 매도 ${s})` : ""}">${esc(p.name)}${badges}</a>`;
+    }).join("") + `<span class="pf-sum">${need ? `리밸런싱 필요 <b>${need}</b> / ${st.length}` : `모두 ±${T}% 안`}</span>`;
+  }
   // 목표비중 연동 (다른 포트폴리오의 실제비중)
   const ln = DATA.linked, lnEl = document.getElementById("linkNote");
   lnEl.hidden = !ln;
