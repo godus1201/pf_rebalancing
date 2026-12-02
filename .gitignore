@@ -11,3 +11,4 @@ portfolio.html
 portfolios/*.html
 *.tmp
 live.log
+.cache/

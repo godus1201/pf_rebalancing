@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pf_history
 import portfolio as pf
 
 
@@ -47,6 +48,8 @@ class Hub:
         self.status: dict = {"ok": False, "offline": True, "error": "첫 시세 조회 중…"}
         self.status_ver = 0
         self._last_sig = None
+        self.history: dict | None = None       # 포트폴리오 지수 (하루 한 번 갱신)
+        self._hist_for = None                  # (날짜, 목표비중) — 바뀌면 다시 계산
 
     # 상태 메시지
     def set_status(self, status: dict):
@@ -75,6 +78,7 @@ class Hub:
             return False   # 아직 한 번도 시세를 못 받은 종목이 있으면 보류
         calc, total = pf.compute(df, prices)
         payload = pf.build_payload(calc, total, self.threshold, self.csv_path.name, self.name)
+        payload["histKey"] = pf_history.history_key(self.history)
         sig = _signature(payload)
         with self.cond:
             if sig == self._last_sig:
@@ -84,8 +88,24 @@ class Hub:
             self.data_ver += 1
             self.cond.notify_all()
         if self.static_out:
-            pf.render_html(payload, self.static_out)
+            pf.render_html(payload, self.static_out, self.history)
         return True
+
+    def refresh_history(self, df):
+        """하루 한 번 또는 목표비중이 바뀌면 지수 다시 계산 (실패해도 리포트는 계속)"""
+        now = datetime.now()
+        key = (now.date(), now.strftime("%H:%M") >= pf_history.REFETCH_AFTER,
+               tuple(zip(df["종목코드"], df["목표비중"])))
+        if key == self._hist_for:
+            return
+        try:
+            hist = pf_history.build_index(df, pf_history.load_closes(pf.stock_codes(df), log=lambda m: print(m, flush=True)))
+        except Exception as e:  # noqa: BLE001
+            print(f"[{datetime.now():%H:%M:%S}] 지수 계산 실패: {e!r}", file=sys.stderr, flush=True)
+            return
+        with self.cond:
+            self.history, self._hist_for = hist, key
+        self.recompute()
 
 
 def poll_loop(hub: Hub, interval: float):
@@ -101,6 +121,7 @@ def poll_loop(hub: Hub, interval: float):
             time.sleep(interval)
             continue
 
+        hub.refresh_history(df)
         hub.recompute()   # CSV만 바뀐 경우(수량·예수금 직접 수정)도 반영
         names = dict(zip(df["종목코드"], df["종목명"]))
         failed: dict[str, str] = {}
@@ -138,6 +159,10 @@ def make_handler(hub: Hub):
                 return self._page()
             if path == "/events":
                 return self._events()
+            if path == "/history.json":
+                with hub.cond:
+                    hist = hub.history
+                return self._json(200, hist)
             self.send_error(404)
 
         def do_POST(self):
@@ -177,7 +202,7 @@ def make_handler(hub: Hub):
         def _page(self):
             with hub.cond:
                 payload = hub.payload
-            body = pf.render_page(payload, mode="live").encode("utf-8")
+            body = pf.render_page(payload, mode="live", history=hub.history).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")

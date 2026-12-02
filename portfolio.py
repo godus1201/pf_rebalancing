@@ -388,16 +388,21 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
     }
 
 
-def render_page(payload: dict | None, mode: str = "file") -> str:
-    """mode: "file"(HTML 파일) · "live"(portfolio_live.py) · "pages"(GitHub Pages)"""
-    data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+def _js(v) -> str:
+    return json.dumps(v, ensure_ascii=False).replace("</", "<\\/")
+
+
+def render_page(payload: dict | None, mode: str = "file", history: dict | None = None) -> str:
+    """mode: "file"(HTML 파일) · "live"(portfolio_live.py) · "pages"(GitHub Pages)
+    history: pf_history.build_index 결과 (포트폴리오 지수 차트)"""
     return (TEMPLATE.read_text(encoding="utf-8")
-            .replace("/*__DATA__*/null", data)
+            .replace("/*__DATA__*/null", _js(payload))
+            .replace("/*__HISTORY__*/null", _js(history))
             .replace('/*__MODE__*/"file"', json.dumps(mode)))
 
 
-def render_html(payload: dict, out: Path) -> None:
-    out.write_text(render_page(payload), encoding="utf-8")
+def render_html(payload: dict, out: Path, history: dict | None = None) -> None:
+    out.write_text(render_page(payload, history=history), encoding="utf-8")
 
 
 def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
@@ -436,7 +441,11 @@ def main(argv=None) -> int:
         return 1
 
     print_table(df, total, args.threshold)
-    render_html(build_payload(df, total, args.threshold, csv_path.name, name), out)
+    import pf_history
+    hist = pf_history.build_index(df, pf_history.load_closes(stock_codes(df)))
+    payload = build_payload(df, total, args.threshold, csv_path.name, name)
+    payload["histKey"] = pf_history.history_key(hist)
+    render_html(payload, out, hist)
     print(f"\n리포트 저장: {out.resolve()}")
     return 0
 

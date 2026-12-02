@@ -10,6 +10,7 @@
     --ink: #191919; --ink-2: #666666;
     --grid: #e7e7e7; --axis: #c2c2c2;
     --buy: #ec4647; --sell: #257de0; --hold: #ababab;
+    --idx: #6a4ce2;   /* 지수 선: 매수(빨강)·매도(파랑)와 겹치지 않는 보라 */
     --buy-tint: rgba(236, 70, 71, .08); --sell-tint: rgba(37, 125, 224, .08);
     --hover: rgba(0, 0, 0, .04);
   }
@@ -19,6 +20,7 @@
       --ink: #efefef; --ink-2: #9c9c9c;
       --grid: #303030; --axis: #474747;
       --buy: #eb6263; --sell: #338ced; --hold: #5e5e5e;
+      --idx: #9887ef;
       --buy-tint: rgba(235, 98, 99, .12); --sell-tint: rgba(51, 140, 237, .12);
       --hover: rgba(255, 255, 255, .05);
     }
@@ -56,8 +58,9 @@
   .sw-tick { width: 2px; height: 14px; display: inline-block; background: var(--ink); }
 
   /* row chart */
-  .chart { display: grid; grid-template-columns: minmax(150px, 230px) 1fr 1fr 110px; }
-  .row > div:nth-child(2), .row > div:nth-child(3) { padding-left: 14px; padding-right: 14px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+  .chart { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; }
+  .row > div:nth-child(2) { padding-left: 14px; padding-right: 14px; }
   .chart .hdr { color: var(--ink-2); font-size: 12px; padding-bottom: 2px; }
   .chart .hdr.r { text-align: right; }
   .axis { position: relative; margin: 0 14px; height: 18px; color: var(--ink-2); font-size: 11px; border-bottom: 1px solid var(--axis); }
@@ -82,7 +85,27 @@
   .bar.pos { border-radius: 0 4px 4px 0; } .bar.neg { border-radius: 4px 0 0 4px; }
   .tick { position: absolute; top: -1px; height: 20px; width: 2px; margin-left: -1px; background: var(--ink); }
   .dlabel { position: absolute; top: 0; font-size: 11px; color: var(--ink); white-space: nowrap; line-height: 18px; }
-  .amt { justify-content: flex-end; padding-right: 8px !important; font-size: 13px; }
+
+  /* 포트폴리오 지수 */
+  .idx-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px; }
+  .idx-title { font-size: 12px; color: var(--ink-2); }
+  .idx-stat { font-size: 13px; color: var(--ink); margin-top: 2px; }
+  .idx-stat b { font-size: 18px; font-weight: 700; margin-right: 4px; }
+  #rangeSeg { background: var(--page); }
+  #rangeSeg button { padding: 4px 8px; font-size: 12px; }
+  #rangeSeg button[aria-pressed="true"] { background: var(--surface); }
+  #rangeSeg button:disabled { opacity: .35; cursor: default; }
+  .idx-plot { position: relative; margin-top: 8px; }
+  .idx-plot svg { display: block; width: 100%; overflow: visible; }
+  .idx-plot text { fill: var(--ink-2); font-size: 11px; }
+  .idx-plot .gl { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+  .idx-plot .base { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
+  .idx-plot .ln { fill: none; stroke: var(--idx); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .idx-plot .partial { fill: var(--hover); }
+  .idx-plot .xh { stroke: var(--ink-2); stroke-width: 1; shape-rendering: crispEdges; }
+  .idx-plot .dot { fill: var(--idx); stroke: var(--surface); stroke-width: 2; }
+  .idx-note { margin-top: 6px; font-size: 12px; }
+  .idx-empty { padding: 40px 0; text-align: center; }
 
   /* table */
   .tbl-wrap { overflow-x: auto; }
@@ -142,8 +165,8 @@
   .mv.up { color: var(--buy); } .mv.down { color: var(--sell); }
 
   @media (max-width: 800px) {
-    .chart { grid-template-columns: 120px 1fr 1fr; }
-    .chart .c-amt { display: none; }
+    .split { grid-template-columns: 1fr; }
+    .chart { grid-template-columns: 120px 1fr; }
   }
 </style>
 </head>
@@ -164,11 +187,21 @@
   </div>
 
   <section class="card">
-    <h2>비중과 이격률</h2>
+    <h2>비중과 포트폴리오 지수</h2>
     <div class="sub" id="chartSub"></div>
     <div class="legend" id="legend"></div>
     <div class="sub" id="groupNote" hidden></div>
-    <div class="chart" id="chart"></div>
+    <div class="split">
+      <div class="chart" id="chart"></div>
+      <div class="idx" id="idx">
+        <div class="idx-head">
+          <div><div class="idx-title">포트폴리오 지수 (목표비중 기준, 기간 시작 = 100)</div><div class="idx-stat" id="idxStat"></div></div>
+          <div class="seg" id="rangeSeg" role="group" aria-label="기간"></div>
+        </div>
+        <div class="idx-plot" id="idxPlot"></div>
+        <div class="sub idx-note" id="idxNote"></div>
+      </div>
+    </div>
   </section>
 
   <section class="card">
@@ -216,7 +249,7 @@ const grpChip = r => r.group ? `<span class="grp" title="${esc(r.group)} 묶음:
 let serverData = null;                    // 서버(또는 파일)에서 받은 원본
 const pending = { qty: {}, cash: null };  // 저장 요청 후 서버 반영 전까지 화면에 유지할 수정값
 let tableDirty = false;                   // 입력 중이라 표 다시 그리기를 미룬 상태
-let wMax = 1, wStep = 1, dMax = 1, dStep = 1;
+let wMax = 1, wStep = 1;
 let prevPrice = {};        // code -> 직전 현재가
 let moved = {};            // code -> "up" | "down"  (이번 갱신에서 바뀐 종목)
 
@@ -236,18 +269,11 @@ function niceStep(max, target = 5) {
   return [1, 2, 2.5, 5, 10].map(s => s * p).find(s => raw <= s);
 }
 const wx = v => (v / wMax) * 100;
-const dx = v => 50 + (Math.max(-dMax, Math.min(dMax, v)) / dMax) * 50;
 
 function computeScales() {
   const wMaxRaw = Math.max(...rows.map(r => Math.max(r.target, r.actual)));
   wStep = niceStep(wMaxRaw * 1.08, 4);
   wMax = Math.ceil(wMaxRaw * 1.08 / wStep) * wStep;
-  // 이격률 축: 하한은 -100%(보유 0), 상한은 무한대 →
-  // ±DEV_CAP 으로 잘라 ±기준선이 묻히지 않게 하고, 넘치는 값은 막대 끝에 ▶ 로 표시
-  const DEV_CAP = Math.max(100, T * 2);
-  const devAbs = Math.min(DEV_CAP, Math.max(T * 1.5, ...rows.filter(r => r.dev != null).map(r => Math.abs(r.dev))));
-  dStep = niceStep(devAbs, 2);
-  dMax = Math.ceil(devAbs * 1.05 / dStep) * dStep;
 }
 
 // ── 계산 (총평가액 = 종목 평가액 합 + 예수금) ──────────────
@@ -308,6 +334,7 @@ function setData(d) {
   prevPrice = Object.fromEntries(d.rows.map(r => [r.code, r.price]));
   serverData = d;
   refresh();
+  syncHistory(d);
 }
 
 // 원본 + 수정값으로 다시 계산해서 그림
@@ -351,7 +378,7 @@ function renderHeader() {
     <div class="tile"><div class="label">▲ 매수 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
     <div class="tile"><div class="label">▼ 매도 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
   document.getElementById("chartSub").textContent =
-    `막대 = 실제 비중, 검은 선 = 목표 비중 · 이격률 = (실제 − 목표) / 목표, 점선 = ±${T}%`;
+    `막대 = 실제 비중, 검은 선 = 목표 비중 · 색 = 이격률((실제 − 목표) / 목표) 기준 매수 · 매도 신호`;
   document.getElementById("legend").innerHTML = `
     <span><i class="sw" style="background:var(--buy)"></i>매수 (이격률 &lt; −${T}%)</span>
     <span><i class="sw" style="background:var(--sell)"></i>매도 (이격률 &gt; +${T}%)</span>
@@ -367,52 +394,188 @@ function range(a, b, s) { const out = []; for (let v = a; v <= b + 1e-9; v += s)
 
 function renderChart(list) {
   const wTicks = range(0, wMax, wStep);
-  const dTicks = range(-dMax, dMax, dStep);
   const wGrid = wTicks.map(v => `<i class="gridline${v === 0 ? " zero" : ""}" style="left:${wx(v)}%"></i>`).join("");
-  const dGrid = dTicks.map(v => `<i class="gridline${v === 0 ? " zero" : ""}" style="left:${dx(v)}%"></i>`).join("")
-    + `<i class="gridline thr" style="left:${dx(-T)}%"></i><i class="gridline thr" style="left:${dx(T)}%"></i>`;
-
   let html = `
-    <div class="hdr"></div><div class="hdr" style="padding-left:14px">비중</div><div class="hdr" style="padding-left:14px">이격률</div><div class="hdr r c-amt">매매금액</div>
+    <div class="hdr"></div><div class="hdr" style="padding-left:14px">비중</div>
     <div></div>
-    <div class="axis num">${axisTicks(wTicks, wx, v => v + "%")}</div>
-    <div class="axis num">${axisTicks(dTicks, dx, v => (v > 0 ? "+" : "") + v + "%")}</div>
-    <div class="c-amt"></div>`;
-
-  list.forEach((r, i) => {
+    <div class="axis num">${axisTicks(wTicks, wx, v => v + "%")}</div>`;
+  list.forEach(r => {
     const sig = r.signal;
     // weight bullet: actual bar + target tick
     const wBar = `<i class="bar pos ${sig}" style="left:0;width:${wx(r.actual)}%"></i>`;
     const wTick = `<i class="tick" style="left:${wx(r.target)}%"></i>`;
-    // deviation diverging bar
-    let dBar, dLab = "";
-    if (r.dev == null) {      // 목표 0
-      dBar = sig === "sell" ? `<i class="bar pos sell" style="left:50%;width:50%"></i>` : "";
-      dLab = sig === "sell" ? `<span class="dlabel" style="right:2px;color:#fff;padding-right:4px">목표 0</span>` : "";
-    } else {
-      const x = dx(r.dev), neg = r.dev < 0;
-      dBar = `<i class="bar ${neg ? "neg" : "pos"} ${sig}" style="left:${neg ? x : 50}%;width:${Math.abs(x - 50)}%"></i>`;
-      const clipped = Math.abs(r.dev) > dMax;
-      if (clipped) {          // 축 범위 밖: 막대 안쪽 끝에 실제 값 표시
-        dLab = neg
-          ? `<span class="dlabel num" style="left:2px;color:#fff;padding-left:4px">◀ ${signedPct(r.dev)}</span>`
-          : `<span class="dlabel num" style="right:2px;color:#fff;padding-right:4px">${signedPct(r.dev)} ▶</span>`;
-      } else if (sig !== "hold") {   // 선택적 라벨: 신호 종목만 값 표시
-        dLab = neg
-          ? `<span class="dlabel num" style="right:${100 - x}%;padding-right:4px">${signedPct(r.dev)}</span>`
-          : `<span class="dlabel num" style="left:${x}%;padding-left:4px">${signedPct(r.dev)}</span>`;
-      }
-    }
     const badge = sig === "hold" ? "" : `<span class="badge ${sig}">${sig === "buy" ? "▲ 매수" : "▼ 매도"}</span>`;
     html += `
       <div class="row ${sig}" data-i="${rows.indexOf(r)}">
         <div class="name"><span class="t" title="${esc(r.name)}">${esc(r.name)}</span>${grpChip(r)}${badge}</div>
         <div><div class="track">${wGrid}${wBar}${wTick}</div></div>
-        <div><div class="track">${dGrid}${dBar}${dLab}</div></div>
-        <div class="amt num c-amt${moved[r.code] ? " flash-" + moved[r.code] : ""}">${signedWon(r.tradeAmt)}</div>
       </div>`;
   });
   document.getElementById("chart").innerHTML = html;
+}
+
+// ── render: 포트폴리오 지수 ─────────────────────────────────
+// 목표비중대로 매일 리밸런싱한 가상 포트폴리오 (pf_history.py). 오늘 값은 현재가로 화면에서 계산.
+let HISTORY = /*__HISTORY__*/null;
+const RANGES = [["1m", "1개월", 1], ["3m", "3개월", 3], ["6m", "6개월", 6], ["1y", "1년", 12],
+                ["3y", "3년", 36], ["5y", "5년", 60], ["all", "전체", 0]];
+let idxRange = "1y";        // 기본 1년
+let idxView = null;         // 현재 그려진 구간 (마우스 위치 → 값)
+
+function idxSeries() {
+  const h = HISTORY;
+  if (!h || !h.dates || h.dates.length < 2) return null;
+  const pts = h.dates.map((d, i) => ({ d, v: h.values[i] }));
+  // 오늘(거래일)은 마지막 종가 대비 현재가 수익률로 한 점 추가
+  if (h.liveDate && h.liveDate > h.lastDate && serverData) {
+    let num = 0, wsum = 0;
+    for (const r of serverData.rows) {
+      const w = h.weights[r.code], c = h.lastClose[r.code];
+      if (!w || !c || !r.price) continue;
+      num += w * (r.price / c - 1); wsum += w;
+    }
+    if (wsum > 0) pts.push({ d: h.liveDate, v: pts[pts.length - 1].v * (1 + num / wsum * h.totalWeight), live: true });
+  }
+  return pts;
+}
+const ymd = d => d.toISOString().slice(0, 10);
+function rangeStart(pts, months) {
+  if (!months) return pts[0].d;
+  const end = new Date(pts[pts.length - 1].d + "T00:00:00Z");
+  end.setUTCMonth(end.getUTCMonth() - months);
+  return ymd(end);
+}
+
+function renderIndex() {
+  const plot = document.getElementById("idxPlot"), stat = document.getElementById("idxStat");
+  const note = document.getElementById("idxNote"), seg = document.getElementById("rangeSeg");
+  const all = idxSeries();
+  if (!all) {
+    seg.innerHTML = ""; stat.textContent = "";
+    plot.innerHTML = `<div class="sub idx-empty">가격 이력을 가져오지 못해 지수를 그릴 수 없습니다.</div>`;
+    note.textContent = ""; idxView = null; return;
+  }
+  // 기간 버튼: 데이터보다 긴 기간은 비활성
+  seg.innerHTML = RANGES.map(([k, label, m]) => {
+    const off = m && rangeStart(all, m) < all[0].d;
+    return `<button data-r="${k}" aria-pressed="${k === idxRange}"${off ? " disabled title=\"데이터 기간보다 깁니다\"" : ""}>${label}</button>`;
+  }).join("");
+  const sel = RANGES.find(r => r[0] === idxRange);
+  const from = rangeStart(all, sel[2]);
+  let i0 = all.findIndex(p => p.d >= from);
+  if (i0 > 0 && all[i0].d > from) i0 -= 1;        // 시작일이 휴일이면 직전 거래일을 기준으로
+  const pts = all.slice(Math.max(0, i0));
+  const base = pts[0].v;
+  const ser = pts.map(p => ({ ...p, y: p.v / base * 100 }));
+
+  // 통계: 기간 수익률 · 최대 낙폭
+  let peak = -Infinity, mdd = 0;
+  for (const p of ser) { peak = Math.max(peak, p.y); mdd = Math.min(mdd, p.y / peak - 1); }
+  const ret = ser[ser.length - 1].y / 100 - 1;
+  stat.innerHTML = `<b class="num">${(ret > 0 ? "+" : "") + nf2.format(ret * 100)}%</b>` +
+    `<span class="sub">기간 수익률 · 최대 낙폭 ${nf2.format(mdd * 100)}% · ${ser[0].d} ~ ${ser[ser.length - 1].d}</span>`;
+
+  // 크기
+  const W = Math.max(260, plot.clientWidth);
+  const H = Math.max(200, Math.min(420, document.getElementById("chart").offsetHeight - 70));
+  const m = { l: 40, r: 10, t: 8, b: 22 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const t0 = Date.parse(ser[0].d), t1 = Date.parse(ser[ser.length - 1].d);
+  const X = d => m.l + (t1 > t0 ? (Date.parse(d) - t0) / (t1 - t0) : 0) * iw;
+  let lo = Math.min(100, ...ser.map(p => p.y)), hi = Math.max(100, ...ser.map(p => p.y));
+  const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const ys = niceStep(hi - lo, 4);
+  lo = Math.floor(lo / ys) * ys; hi = Math.ceil(hi / ys) * ys;
+  const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+
+  // y 눈금 · 격자
+  let g = "";
+  for (let v = lo; v <= hi + 1e-9; v += ys) {
+    const y = Y(v).toFixed(1);
+    g += `<line class="${Math.abs(v - 100) < 1e-9 ? "base" : "gl"}" x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}"/>` +
+         `<text x="${m.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${nf0.format(v)}</text>`;
+  }
+  // x 눈금
+  const spanDays = (t1 - t0) / 864e5;
+  const xt = [];
+  if (spanDays <= 100) {
+    const step = [7, 14, 21, 28].find(s => spanDays / s <= 5) || 28;
+    for (let t = t0; t <= t1; t += step * 864e5) xt.push([ymd(new Date(t)), `${new Date(t).getUTCMonth() + 1}/${new Date(t).getUTCDate()}`]);
+  } else {
+    const months = spanDays / 30.4;
+    const step = [1, 2, 3, 6, 12, 24, 36, 60].find(s => months / s <= 5) || 60;
+    const d = new Date(t0); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1);
+    while (step >= 12 ? d.getUTCMonth() !== 0 : d.getUTCMonth() % step !== 0) d.setUTCMonth(d.getUTCMonth() + 1);
+    for (; d.getTime() <= t1; d.setUTCMonth(d.getUTCMonth() + step))
+      xt.push([ymd(d), step >= 12 ? `${d.getUTCFullYear()}` : `${d.getUTCFullYear()}.${String(d.getUTCMonth() + 1).padStart(2, "0")}`]);
+  }
+  g += xt.map(([d, label]) => `<text x="${X(d).toFixed(1)}" y="${H - 6}" text-anchor="middle">${label}</text>`).join("");
+
+  // 일부 종목 상장 전 구간
+  const ff = HISTORY.fullFrom;
+  let partial = "";
+  if (ff && ff > ser[0].d) {
+    const x2 = Math.min(X(ff), W - m.r);
+    partial = `<rect class="partial" x="${m.l}" y="${m.t}" width="${(x2 - m.l).toFixed(1)}" height="${ih}"/>` +
+      (x2 - m.l > 90 ? `<text x="${m.l + 6}" y="${m.t + 12}">일부 종목 상장 전</text>` : "");
+  }
+  const path = ser.map((p, i) => `${i ? "L" : "M"}${X(p.d).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
+  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="포트폴리오 지수 ${ser[0].d}부터 ${ser[ser.length - 1].d}까지, 기간 수익률 ${nf2.format(ret * 100)}%">
+    ${partial}${g}<path class="ln" d="${path}"/>
+    <g id="idxHover" style="display:none"><line class="xh" y1="${m.t}" y2="${m.t + ih}"/><circle class="dot" r="4"/></g>
+    <rect x="${m.l}" y="0" width="${iw}" height="${H}" fill="transparent" id="idxHit"/></svg>`;
+  idxView = { ser, X, Y };
+
+  const notes = ["목표비중대로 매일 리밸런싱한 가상 포트폴리오 · 일별 종가 기준"];
+  if (ser[ser.length - 1].live) notes.push("마지막 점은 현재가");
+  if (ff && ff > ser[0].d) notes.push(`회색 구간(~${ff})은 상장 전 종목을 빼고 나머지 비중으로 계산`);
+  if (HISTORY.missing && HISTORY.missing.length) notes.push(`가격 이력 없음: ${HISTORY.missing.join(", ")}`);
+  note.textContent = notes.join(" · ");
+}
+
+function idxHover(ev) {
+  if (!idxView) return;
+  const svg = document.querySelector("#idxPlot svg");
+  const box = svg.getBoundingClientRect();
+  const x = (ev.clientX - box.left) * (svg.viewBox.baseVal.width / box.width);
+  const { ser, X, Y } = idxView;
+  let lo = 0, hi = ser.length - 1;               // x에 가장 가까운 날짜 (이진 탐색)
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (X(ser[mid].d) < x) lo = mid; else hi = mid; }
+  const p = Math.abs(X(ser[lo].d) - x) <= Math.abs(X(ser[hi].d) - x) ? ser[lo] : ser[hi];
+  const hv = document.getElementById("idxHover");
+  hv.style.display = "";
+  const px = X(p.d).toFixed(1);
+  hv.querySelector("line").setAttribute("x1", px); hv.querySelector("line").setAttribute("x2", px);
+  hv.querySelector("circle").setAttribute("cx", px); hv.querySelector("circle").setAttribute("cy", Y(p.y).toFixed(1));
+  const kv = (k, v) => `<div class="kv"><span>${k}</span><span class="num">${v}</span></div>`;
+  const r = p.y / 100 - 1;
+  tip.innerHTML = `<b>${p.d}${p.live ? " (현재가)" : ""}</b>` + kv("지수", nf2.format(p.y)) +
+    kv("기간 시작 대비", (r > 0 ? "+" : "") + nf2.format(r * 100) + "%");
+  tip.style.display = "block";
+  moveTip(ev);
+}
+document.getElementById("idxPlot").addEventListener("pointermove", ev => { if (ev.target.id === "idxHit") idxHover(ev); });
+document.getElementById("idxPlot").addEventListener("pointerleave", () => {
+  tip.style.display = "none";
+  const hv = document.getElementById("idxHover"); if (hv) hv.style.display = "none";
+});
+document.getElementById("rangeSeg").addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-r]");
+  if (!b || b.disabled) return;
+  idxRange = b.dataset.r; renderIndex();
+});
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderIndex, 120); });
+
+// 새 데이터에 이력 변경(날짜 바뀜 등)이 표시되면 history.json 을 다시 받음
+async function syncHistory(d) {
+  if (!(PAGES || LIVE) || !d.histKey || (HISTORY && HISTORY.key === d.histKey)) return;
+  try {
+    const res = await fetch(`history.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    HISTORY = await res.json();
+    renderIndex();
+  } catch (e) { /* 다음 갱신 때 다시 시도 */ }
 }
 
 // ── render: table ───────────────────────────────────────────
@@ -510,6 +673,7 @@ function render() {
       : "종목명 ㄱ→ㅎ";
   });
   renderChart(list);
+  renderIndex();
   renderTable(list);
 }
 // ── 보유수량 · 예수금 편집 ─────────────────────────────────
