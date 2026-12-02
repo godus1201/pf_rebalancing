@@ -4,5 +4,6 @@
    "aliases": ["kiwoom-pension"]},
   {"id": "kiwoom-pension-park", "name": "키움증권 연금저축(박)", "csv": "portfolios/kiwoom-pension-park.csv"},
   {"id": "kis-irp", "name": "한국투자 IRP", "csv": "portfolios/kis-irp.csv"},
-  {"id": "kis-cma", "name": "한국투자 CMA", "csv": "portfolios/kis-cma.csv"}
+  {"id": "kis-cma", "name": "한국투자 CMA", "csv": "portfolios/kis-cma.csv"},
+  {"id": "namu-irp", "name": "나무증권 IRP", "csv": "portfolios/namu-irp.csv"}
 ]
