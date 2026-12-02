@@ -4,7 +4,7 @@ GitHub Pages용 정적 사이트 생성 (GitHub Actions에서 실행)
     python build_site.py                 # portfolios.json 의 모든 포트폴리오 -> _site/
 
 - _site/<id>/index.html : 포트폴리오 화면 (Pages 모드: 1분마다 data.json을 확인해 바뀌면 화면 갱신)
-- _site/<id>/data.json  : 현재가 · 보유수량 · 예수금 등 화면 데이터
+- _site/<id>/data.json  : 현재가 · 보유수량 · 예수금 등 화면 데이터 (templateKey 가 바뀌면 열린 페이지가 새로고침)
 - _site/<id>/history.json : 포트폴리오 지수 (목표비중대로 매일 리밸런싱, pf_history.py)
 - _site/index.html      : 첫 번째 포트폴리오로 이동
 - _site/<예전 id>/       : aliases 에 적은 예전 주소 → 새 주소로 이동 (열려 있던 탭도 계속 갱신되도록 data.json 함께 둠)
@@ -75,6 +75,7 @@ def main(argv=None) -> int:
             hist = None
         payload = pf.build_payload(calc, total, args.threshold, it["csv"].name, it["name"], it["id"], tabs)
         payload["histKey"] = pf_history.history_key(hist)
+        payload["templateKey"] = pf.template_key()
         d = out / it["id"]
         d.mkdir(parents=True, exist_ok=True)
         (d / "index.html").write_text(pf.render_page(payload, mode="pages", history=hist), encoding="utf-8")

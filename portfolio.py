@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
@@ -513,6 +514,11 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
 
 def _js(v) -> str:
     return json.dumps(v, ensure_ascii=False).replace("</", "<\\/")
+
+
+def template_key() -> str:
+    """화면 템플릿 버전 (내용 해시) → Pages 에서 열려 있는 페이지가 새 템플릿 배포를 알아채고 새로고침"""
+    return hashlib.sha256(TEMPLATE.read_bytes()).hexdigest()[:12]
 
 
 def render_page(payload: dict | None, mode: str = "file", history: dict | None = None) -> str:

@@ -811,6 +811,20 @@ function setStatus(st) {
     ? (st.text || `실시간 · ${st.checkedAt} 전 종목 확인 (한 바퀴 ${st.cycle}초)`)
     : st.error;
 }
+// 새 화면 템플릿이 배포되면 새로고침 (데이터만 바꿔서는 새 화면 코드가 적용되지 않음)
+// 화면 수정값은 localStorage 에 있어 유지됨. 입력 중이면 다음 확인 때로 미룸.
+// 캐시 때문에 새로고침 후에도 예전 페이지면 같은 버전으로는 다시 새로고침하지 않음 (무한 새로고침 방지)
+const PAGE_TEMPLATE = (DATA && DATA.templateKey) || null;
+function templateChanged(d) {
+  if (!PAGE_TEMPLATE || !d.templateKey || d.templateKey === PAGE_TEMPLATE || isEditing()) return false;
+  const key = "pf-reload:" + location.pathname;
+  try {
+    if (sessionStorage.getItem(key) === d.templateKey) return false;
+    sessionStorage.setItem(key, d.templateKey);
+  } catch (e) { return false; }
+  location.reload();
+  return true;
+}
 if (PAGES) loadLocal();
 if (DATA) setData(DATA);
 if (PAGES) {
@@ -824,6 +838,7 @@ if (PAGES) {
       const res = await fetch(`data.json?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(res.status);
       const d = await res.json();
+      if (templateChanged(d)) return;
       if (!DATA || d.asOf !== serverData.asOf) setData(d);
       pagesStatus(true);
     } catch (e) {
