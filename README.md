@@ -1,4 +1,4 @@
-# 포트폴리오 리밸런싱 (미래에셋 · 키움증권 연금저축(조) · 키움증권 연금저축(박) · 한국투자 IRP)
+# 포트폴리오 리밸런싱 (미래에셋 · 키움증권 연금저축(조) · 키움증권 연금저축(박) · 한국투자 IRP · 한국투자 CMA)
 
 한국투자증권 API(`kis_utils`)로 현재가를 받아 목표 비중 대비 실제 비중 · 이격률 · 매매수량 · 매매금액을 계산하고 차트로 보여 줍니다.
 
@@ -38,6 +38,7 @@
 | 키움증권 연금저축(조) | `portfolios/kiwoom-pension-cho.csv` | `.../pf_rebalancing/kiwoom-pension-cho/` |
 | 키움증권 연금저축(박) | `portfolios/kiwoom-pension-park.csv` | `.../pf_rebalancing/kiwoom-pension-park/` |
 | 한국투자 IRP | `portfolios/kis-irp.csv` | `.../pf_rebalancing/kis-irp/` |
+| 한국투자 CMA | `portfolios/kis-cma.csv` | `.../pf_rebalancing/kis-cma/` |
 
 ```csv
 종목코드,종목명,목표비중,보유수량,묶음
