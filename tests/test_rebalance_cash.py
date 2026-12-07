@@ -21,9 +21,23 @@ class RebalanceCashTests(unittest.TestCase):
         self.assertNotIn('479080', rows.index)
         self.assertTrue(pf.build_payload(calc, total, 15, self.path.name)['useCashForRebalance'])
 
-    def test_other_portfolios_keep_cash_out_of_trades(self):
-        df = pf.load_portfolio(self.path)
-        df.attrs['use_cash_for_rebalance'] = False
+    def test_every_registered_portfolio_allocates_its_cash(self):
+        entries = pf.load_registry()
+        frames = {it['id']: pf.load_portfolio(it['csv']) for it in entries}
+        prices = {code: 1000 for df in frames.values() for code in pf.price_codes(df)}
+        for it in entries:
+            with self.subTest(portfolio=it['id']):
+                self.assertTrue(it['use_cash_for_rebalance'])
+                df = pf.resolve_linked_targets(frames[it['id']], prices)
+                calc, total = pf.compute(df, prices)
+                payload = pf.build_payload(calc, total, 15, it['csv'].name)
+                self.assertTrue(payload['useCashForRebalance'])
+                trades = {(('group', r['group']) if r['group'] else ('code', r['code'])): r['tradeAmt']
+                          for r in payload['rows']}
+                self.assertAlmostEqual(sum(trades.values()), payload['cash']['amount'], places=4)
+
+    def test_explicit_opt_out_keeps_cash_out_of_trades(self):
+        df = pf.load_portfolio(self.path, use_cash_for_rebalance=False)
         calc, _ = pf.compute(df, self.prices)
         self.assertAlmostEqual(calc['매매금액'].sum(), 0)
 

@@ -93,7 +93,7 @@ def load_registry(path: Path = REGISTRY) -> list[dict]:
                 raise PortfolioError(f"{path.name}: id/aliases '{a}' 는 영문·숫자·-·_ 만, 중복 없이 쓰세요.")
             seen.add(a)
         out.append({"id": pid, "name": name, "csv": (path.parent / csv_rel).resolve(),
-                    "aliases": aliases, "use_cash_for_rebalance": it.get("use_cash_for_rebalance") is True})
+                    "aliases": aliases, "use_cash_for_rebalance": it.get("use_cash_for_rebalance", True) is True})
     if not out:
         raise PortfolioError(f"{path.name} 에 포트폴리오가 없습니다.")
     return out
