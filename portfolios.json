@@ -2,7 +2,7 @@
   {"id": "mirae", "name": "미래에셋", "csv": "portfolios/mirae.csv"},
   {"id": "kiwoom-pension-cho", "name": "키움증권 연금저축(조)", "csv": "portfolios/kiwoom-pension-cho.csv",
    "aliases": ["kiwoom-pension"]},
-  {"id": "kiwoom-pension-park", "name": "키움증권 연금저축(박)", "csv": "portfolios/kiwoom-pension-park.csv"},
+  {"id": "kiwoom-pension-park", "name": "키움증권 연금저축(박)", "csv": "portfolios/kiwoom-pension-park.csv", "use_cash_for_rebalance": true},
   {"id": "kis-irp", "name": "한국투자 IRP", "csv": "portfolios/kis-irp.csv"},
   {"id": "kis-cma", "name": "한국투자 CMA", "csv": "portfolios/kis-cma.csv"},
   {"id": "namu-irp", "name": "나무증권 IRP", "csv": "portfolios/namu-irp.csv"},

@@ -21,9 +21,10 @@
 계산식 (투자평가액 = 종목 평가액 합, 예수금 · 현금성 제외 / 총평가액 = 투자평가액 + 현금성 + 예수금)
     평가액   = 보유수량 * 현재가
     실제비중 = 평가액 / 투자평가액
-    이격률   = (실제비중 - 목표비중) / 목표비중   (+ 초과 보유 → 매도, − 부족 → 매수)
+    이격률   = (현재 평가액 - 목표금액) / 목표금액   (+ 초과 보유 → 매도, − 부족 → 매수)
     (묶음 종목: 실제·목표비중을 묶음 합계로 계산, 각 종목의 목표 = 묶음 목표 - 나머지 종목 실제비중)
-    매매금액 = (목표비중 - 실제비중) * 투자평가액
+    매매금액 = 목표비중 * 매매 기준 평가액 - 현재 평가액
+    (use_cash_for_rebalance 설정 시 매매 기준 평가액 = 투자평가액 + 예수금)
     매매수량 = 매매금액 / 현재가
 """
 from __future__ import annotations
@@ -91,7 +92,8 @@ def load_registry(path: Path = REGISTRY) -> list[dict]:
             if not all(c.isalnum() or c in "-_" for c in a) or a in seen:
                 raise PortfolioError(f"{path.name}: id/aliases '{a}' 는 영문·숫자·-·_ 만, 중복 없이 쓰세요.")
             seen.add(a)
-        out.append({"id": pid, "name": name, "csv": (path.parent / csv_rel).resolve(), "aliases": aliases})
+        out.append({"id": pid, "name": name, "csv": (path.parent / csv_rel).resolve(),
+                    "aliases": aliases, "use_cash_for_rebalance": it.get("use_cash_for_rebalance") is True})
     if not out:
         raise PortfolioError(f"{path.name} 에 포트폴리오가 없습니다.")
     return out
@@ -104,15 +106,16 @@ def default_csv() -> Path:
         return BASE_DIR / "portfolio.csv"
 
 
-def name_for(csv_path: Path) -> str:
-    """portfolios.json 에서 CSV 경로로 이름 찾기"""
+def registry_item_for(csv_path: Path) -> dict:
+    csv_path = csv_path.resolve()
     try:
-        for p in load_registry():
-            if p["csv"] == Path(csv_path).resolve():
-                return p["name"]
+        return next((p for p in load_registry() if p["csv"] == csv_path), {})
     except PortfolioError:
-        pass
-    return DEFAULT_NAME
+        return {}
+
+
+def name_for(csv_path: Path) -> str:
+    return registry_item_for(Path(csv_path)).get("name", DEFAULT_NAME)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -129,7 +132,7 @@ def _to_number(value, column: str, row_name: str) -> float:
         raise PortfolioError(f"[{row_name}] {column} 값 '{value}'를 숫자로 읽을 수 없습니다.")
 
 
-def load_portfolio(path: Path) -> pd.DataFrame:
+def load_portfolio(path: Path, *, use_cash_for_rebalance: bool | None = None) -> pd.DataFrame:
     if not path.exists():
         raise PortfolioError(f"포트폴리오 파일이 없습니다: {path}")
     df = pd.read_csv(path, dtype=str, skipinitialspace=True, comment="#")
@@ -183,6 +186,9 @@ def load_portfolio(path: Path) -> pd.DataFrame:
         names = ", ".join(df.loc[cl & (df["목표비중"] != 0), "종목명"])
         raise PortfolioError(f"{CASH_LIKE} 종목은 목표비중을 0으로 적으세요: {names}")
     df.loc[cl, GROUP_COLUMN] = ""
+    if use_cash_for_rebalance is None:
+        use_cash_for_rebalance = registry_item_for(path).get("use_cash_for_rebalance", False)
+    df.attrs["use_cash_for_rebalance"] = use_cash_for_rebalance
     return df.reset_index(drop=True)
 
 
@@ -413,23 +419,38 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
     df["평가액"] = df["보유수량"] * df["현재가"]
     total = float(df["평가액"].sum())                       # 총평가액 (예수금 · 현금성 포함)
     invested = (df["종목코드"] != CASH_CODE) & ~is_cash_like(df)
-    base = float(df.loc[invested, "평가액"].sum())          # 투자평가액: 비중 · 매매금액의 기준
-    if base <= 0:
-        raise PortfolioError("종목 평가액이 0입니다. 보유수량을 확인하세요.")
+    base = float(df.loc[invested, "평가액"].sum())
+    cash = float(df.loc[df["종목코드"] == CASH_CODE, "평가액"].sum())
+    use_cash = df.attrs.get("use_cash_for_rebalance", False)
+    trade_base = base + cash if use_cash else base
+    if trade_base <= 0:
+        raise PortfolioError("리밸런싱할 종목 평가액 또는 예수금이 없습니다.")
 
     target = df["목표비중"] / 100
-    actual = (df["평가액"] / base).where(invested, 0.0)   # 예수금 · 현금성은 비중 계산에서 제외
+    current = df["평가액"].where(invested, 0.0)
+    actual = current / base if base > 0 else current * 0
     df["실제비중"] = (actual * 100).where(invested)
-    # 목표비중 0(편출 대상)인 경우 이격률은 정의되지 않으므로 NaN
-    dev = ((actual - target) / target.where(target > 0)) * 100
-    amount = ((target - actual) * base).where(invested)
+    # 허용 오차 내에서 목표비중 합이 100%가 아니어도 예수금을 초과하지 않게 배분.
+    per_weight = trade_base / target[invested].sum() if use_cash else base
+    if use_cash:
+        target_value = target * per_weight
+        amount = (target_value - current).where(invested)
+        dev = -amount / target_value.where(target_value > 0) * 100
+    else:
+        amount = ((target - actual) * base).where(invested)
+        dev = (actual - target) / target.where(target > 0) * 100
     eff = target.copy()   # 화면에 보여줄 목표비중 (묶음 종목은 아래에서 다시 계산)
     # 묶음: 묶음 합계 기준으로 이격률 · 매매금액 계산 (매매는 묶음 안의 어느 종목으로 해도 됨)
     grouped = df[(df[GROUP_COLUMN] != "") & (df["종목코드"] != CASH_CODE)]
     for _, idx in grouped.groupby(GROUP_COLUMN).groups.items():
         t_sum, a_sum = target[idx].sum(), actual[idx].sum()
-        dev[idx] = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
-        amount[idx] = (t_sum - a_sum) * base
+        if use_cash:
+            group_target = t_sum * per_weight
+            amount[idx] = group_target - current[idx].sum()
+            dev[idx] = -amount[idx] / group_target * 100 if group_target > 0 else math.nan
+        else:
+            amount[idx] = (t_sum - a_sum) * base
+            dev[idx] = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
         eff[idx] = (t_sum - (a_sum - actual[idx])).clip(lower=0)   # 이 종목으로만 맞출 때의 목표
     df["표시목표"] = eff * 100
     df["이격률"] = dev.where(invested)
@@ -498,6 +519,7 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
             "signal": signal(r.이격률, r.실제비중, threshold),
         })
     return {
+        "useCashForRebalance": df.attrs.get("use_cash_for_rebalance", False),
         "linked": df.attrs.get("linked"),     # 목표비중 연동 정보 (없으면 None)
         "id": pid,
         "portfolios": portfolios or [],      # 다른 포트폴리오로 가는 탭 (GitHub Pages)

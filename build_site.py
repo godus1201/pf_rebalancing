@@ -44,7 +44,8 @@ def main(argv=None) -> int:
     out = Path(args.out)
     try:
         registry = pf.load_registry(Path(args.registry))
-        frames = {it["id"]: pf.load_portfolio(it["csv"]) for it in registry}
+        frames = {it["id"]: pf.load_portfolio(it["csv"], use_cash_for_rebalance=it["use_cash_for_rebalance"])
+                  for it in registry}
         codes = list(dict.fromkeys(c for df in frames.values() for c in pf.price_codes(df)))
         prices = pf.fetch_prices(codes, progress=False)
         frames = {k: pf.resolve_linked_targets(df, prices) for k, df in frames.items()}   # 목표비중 연동

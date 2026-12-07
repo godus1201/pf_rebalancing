@@ -285,7 +285,7 @@ function computeScales() {
 }
 
 // ── 계산 ─────────────────────────────────────────────────────
-// 비중 · 매매금액의 기준 = 종목 평가액 합(예수금 · 현금성 제외), 총평가액 = 종목 + 현금성 + 예수금
+// 실제비중은 종목 평가액 기준. 설정된 포트폴리오는 매매 목표금액에 예수금을 포함.
 function derive(d) {
   const cash = { name: (d.cash && d.cash.name) || "예수금",
                  amount: (d.cash && d.cash.amount) || 0, target: (d.cash && d.cash.target) || 0 };
@@ -298,14 +298,17 @@ function derive(d) {
   const stockTotal = list.reduce((s, r) => s + r.value, 0);
   const cashLikeTotal = cashLike.reduce((s, r) => s + r.value, 0);
   const total = stockTotal + cashLikeTotal + cash.amount;
+  const useCashForRebalance = d.useCashForRebalance === true;
+  const targetWeight = list.reduce((s, r) => s + r.target, 0) / 100;
+  const perWeight = (stockTotal + cash.amount) / (targetWeight || 1);
   // 묶음: 같은 묶음 종목들의 목표 · 실제 비중 합계
   const groups = {};
   for (const r of list) {
     r.actual = stockTotal > 0 ? r.value / stockTotal * 100 : 0;
     r.baseTarget = r.target;                            // CSV 목표비중
     if (!r.group) continue;
-    const g = groups[r.group] || (groups[r.group] = { target: 0, actual: 0, names: [] });
-    g.target += r.target; g.actual += r.actual; g.names.push(r.name);
+    const g = groups[r.group] || (groups[r.group] = { target: 0, actual: 0, value: 0, names: [] });
+    g.target += r.target; g.actual += r.actual; g.value += r.value; g.names.push(r.name);
   }
   for (const r of list) {
     const g = r.group ? groups[r.group] : null;
@@ -314,8 +317,14 @@ function derive(d) {
     const t = g ? Math.max(0, g.target - (g.actual - r.actual)) / 100 : r.target / 100;
     const tSum = g ? g.target / 100 : t, aSum = g ? g.actual / 100 : a;
     r.target = t * 100;
-    r.dev = tSum > 0 ? (aSum - tSum) / tSum * 100 : null;   // 이격률 = (실제 − 목표) / 목표 · 목표 0 → 정의 안 됨
-    r.tradeAmt = (tSum - aSum) * stockTotal;
+    if (useCashForRebalance) {
+      const targetValue = tSum * perWeight;
+      r.tradeAmt = targetValue - (g ? g.value : r.value);
+      r.dev = targetValue > 0 ? -r.tradeAmt / targetValue * 100 : null;
+    } else {
+      r.tradeAmt = (tSum - aSum) * stockTotal;
+      r.dev = tSum > 0 ? (aSum - tSum) / tSum * 100 : null;
+    }
     r.tradeQty = r.price ? r.tradeAmt / r.price : 0;
     r.signal = r.dev == null ? (aSum > 0 ? "sell" : "hold")   // 목표 0인데 보유 중 → 전량 매도
              : r.dev > T ? "sell" : r.dev < -T ? "buy" : "hold";
@@ -323,7 +332,7 @@ function derive(d) {
   // 예수금 · 현금성은 비중 계산에서 제외 (총평가액에서 차지하는 몫만 참고로 계산)
   cash.share = total > 0 ? cash.amount / total * 100 : 0;
   for (const r of cashLike) r.share = total > 0 ? r.value / total * 100 : 0;
-  return { rows: list, cash, cashLike, cashLikeTotal, total, stockTotal, groups };
+  return { rows: list, cash, cashLike, cashLikeTotal, total, stockTotal, groups, useCashForRebalance };
 }
 
 function applyPending(d) {
@@ -412,7 +421,7 @@ function renderHeader() {
     <div class="tile"><div class="label">▲ 매수 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
     <div class="tile"><div class="label">▼ 매도 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
   document.getElementById("chartSub").textContent =
-    `막대 = 실제 비중(예수금${model.cashLike.length ? " · 현금성" : ""} 제외, 종목 평가액 ${won(model.stockTotal)}원 기준), 검은 선 = 목표 비중 · 색 = 이격률((실제 − 목표) / 목표) 기준 매수 · 매도 신호`;
+    `막대 = 실제 비중(예수금${model.cashLike.length ? " · 현금성" : ""} 제외, 종목 평가액 ${won(model.stockTotal)}원 기준), 검은 선 = 목표 비중 · 색 = 이격률((현재 평가액 − 목표금액) / 목표금액) 기준 매수 · 매도 신호${model.useCashForRebalance ? " · 매매 목표금액에는 예수금 포함" : ""}`;
   document.getElementById("legend").innerHTML = `
     <span><i class="sw" style="background:var(--buy)"></i>매수 (이격률 &lt; −${T}%)</span>
     <span><i class="sw" style="background:var(--sell)"></i>매도 (이격률 &gt; +${T}%)</span>
@@ -656,7 +665,7 @@ function renderTable(list) {
   const foot = `<tfoot>${cashLikeRows}
     <tr class="cash">
       <td></td><td></td><td></td><td></td><td></td>
-      <td class="l">${esc(c.name)} <span class="sub">원 · 비중 계산에서 제외</span></td><td></td><td></td>
+      <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
     <tr class="total">
       <td class="num">${pct(sum("baseTarget"))}</td><td class="num">${pct(sum("actual"))}</td><td></td><td></td>
