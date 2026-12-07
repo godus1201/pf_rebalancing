@@ -169,7 +169,7 @@
   .flash-down { animation: flash-down 1.6s ease-out; }
   .quote-up { color: var(--buy); }
   .quote-down { color: var(--sell); }
-  .quote-arrow { font-size: 10px; margin-left: 3px; }
+  .quote-change { font-size: 10px; }
 
   @media (max-width: 800px) {
     .split { grid-template-columns: 1fr; }
@@ -626,10 +626,12 @@ async function syncHistory(d) {
 const closeText = r => Number.isFinite(r.previousClose) ? won(r.previousClose) : "—";
 function currentPrice(r) {
   const price = won(r.price);
-  if (!Number.isFinite(r.previousClose) || r.price === r.previousClose) return price;
+  if (!Number.isFinite(r.previousClose) || r.previousClose <= 0 || r.price === r.previousClose) return price;
   const up = r.price > r.previousClose;
   const direction = up ? "상승" : "하락";
-  return `<span class="quote-${up ? "up" : "down"}">${price}<span class="quote-arrow" role="img" aria-label="전일종가 대비 ${direction}" title="전일종가 대비 ${direction}">${up ? "▲" : "▼"}</span></span>`;
+  const percent = nf2.format(Math.abs(r.price - r.previousClose) / r.previousClose * 100);
+  const description = `전일종가 대비 ${percent}% ${direction}`;
+  return `<span class="quote-${up ? "up" : "down"}">${price}<span class="quote-change" role="img" aria-label="${description}" title="${description}">(${up ? "▲" : "▼"}${percent}%)</span></span>`;
 }
 
 const COLS = [
