@@ -348,7 +348,30 @@ class _AdaptiveLimiter:
 _LIMITER = _AdaptiveLimiter()   # 학습된 간격을 조회 주기 간에 유지
 
 
-def _fetch_one(code: str) -> tuple[str, float | None, str | None]:
+def previous_close(quote, price: float) -> float | None:
+    """KIS의 전일 종가, 또는 현재가에서 부호를 적용한 전일 대비를 뺀 값."""
+    try:
+        close = float(quote.get("stck_prdy_clpr"))
+        if math.isfinite(close) and close > 0:
+            return close
+    except (TypeError, ValueError):
+        pass
+    try:
+        change = float(quote.get("prdy_vrss"))
+    except (TypeError, ValueError):
+        return None
+    sign = str(quote.get("prdy_vrss_sign", "")).strip()
+    if sign in {"1", "2"}:
+        change = abs(change)
+    elif sign in {"4", "5"}:
+        change = -abs(change)
+    elif change != 0:
+        return None
+    close = price - change
+    return close if math.isfinite(close) and close > 0 else None
+
+
+def _fetch_one(code: str) -> tuple[str, float | None, float | None, str | None]:
     import kis_utils
 
     msg = ""
@@ -356,22 +379,23 @@ def _fetch_one(code: str) -> tuple[str, float | None, str | None]:
         _LIMITER.wait()
         try:
             df = kis_utils.price(code)
-            value = float(df.iloc[0]["stck_prpr"]) if not df.empty else 0.0
-            if value <= 0:
+            quote = df.iloc[0] if not df.empty else {}
+            value = float(quote.get("stck_prpr", 0))
+            if not math.isfinite(value) or value <= 0:
                 raise ValueError("현재가 없음")
             _LIMITER.accepted()
-            return code, value, None
+            return code, value, previous_close(quote, value), None
         except Exception as e:  # noqa: BLE001
             msg = str(e)
             if "EGW00201" in msg:   # 초당 거래건수 초과 → 간격 늘리고 재시도
                 _LIMITER.rejected()
                 continue
             break
-    return code, None, _friendly(msg)
+    return code, None, None, _friendly(msg)
 
 
-def iter_prices(codes: list[str]):
-    """현재가를 받는 대로 (종목코드, 현재가 | None, 오류메시지 | None) 를 내보낸다."""
+def iter_quotes(codes: list[str]):
+    """(종목코드, 현재가, 전일종가, 오류메시지) 를 수신 순서대로 내보낸다."""
     import kis_utils
 
     kis_utils._get_access_token()  # 토큰 갱신이 필요하면 스레드 시작 전에 한 번만
@@ -380,13 +404,15 @@ def iter_prices(codes: list[str]):
             yield fut.result()
 
 
-def fetch_prices(codes: list[str], progress: bool = True) -> dict[str, float]:
-    prices, failed = {}, {}
-    for i, (code, value, err) in enumerate(iter_prices(codes), 1):
+def fetch_quotes(codes: list[str], progress: bool = True) -> tuple[dict[str, float], dict[str, float]]:
+    prices, previous_closes, failed = {}, {}, {}
+    for i, (code, value, close, err) in enumerate(iter_quotes(codes), 1):
         if err:
             failed[code] = err
         else:
             prices[code] = value
+            if close is not None:
+                previous_closes[code] = close
         if progress:
             print(f"\r  현재가 조회 {i}/{len(codes)}", end="", file=sys.stderr, flush=True)
     if progress:
@@ -395,7 +421,7 @@ def fetch_prices(codes: list[str], progress: bool = True) -> dict[str, float]:
     if failed:
         lines = "\n".join(f"  - {c}: {m}" for c, m in failed.items())
         raise PortfolioError(f"현재가를 가져오지 못한 종목이 있습니다.\n{lines}")
-    return prices
+    return prices, previous_closes
 
 
 def _friendly(msg: str) -> str:
@@ -493,8 +519,10 @@ def _num(v):
 
 
 def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
-                  name: str = DEFAULT_NAME, pid: str | None = None, portfolios: list[dict] | None = None) -> dict:
+                  name: str = DEFAULT_NAME, pid: str | None = None, portfolios: list[dict] | None = None,
+                  *, previous_closes: dict[str, float] | None = None) -> dict:
     rows, cash_like = [], []
+    previous_closes = previous_closes or {}
     cash = {"amount": 0.0, "target": 0.0}
     for r in df.itertuples(index=False):
         if r.종목코드 == CASH_CODE:
@@ -502,7 +530,8 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
             continue
         if r.구분 == CASH_LIKE:       # 현금성: 표 아래 예수금 옆에 따로 표시
             cash_like.append({"code": r.종목코드, "name": r.종목명, "qty": _num(r.보유수량),
-                              "price": _num(r.현재가), "value": _num(r.평가액)})
+                              "price": _num(r.현재가), "previousClose": _num(previous_closes.get(r.종목코드)),
+                              "value": _num(r.평가액)})
             continue
         rows.append({
             "code": r.종목코드,
@@ -515,6 +544,7 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
             "tradeAmt": _num(r.매매금액),
             "qty": _num(r.보유수량),
             "price": _num(r.현재가),
+            "previousClose": _num(previous_closes.get(r.종목코드)),
             "value": _num(r.평가액),
             "signal": signal(r.이격률, r.실제비중, threshold),
         })
@@ -591,7 +621,7 @@ def main(argv=None) -> int:
     out = Path(args.out) if args.out else csv_path.with_suffix(".html")
     try:
         df = load_portfolio(csv_path)
-        prices = fetch_prices(price_codes(df))
+        prices, previous_closes = fetch_quotes(price_codes(df))
         df = resolve_linked_targets(df, prices)
         df, total = compute(df, prices)
     except PortfolioError as e:
@@ -601,7 +631,7 @@ def main(argv=None) -> int:
     print_table(df, total, args.threshold)
     import pf_history
     hist = pf_history.build_index(df, pf_history.load_closes(stock_codes(df)))
-    payload = build_payload(df, total, args.threshold, csv_path.name, name)
+    payload = build_payload(df, total, args.threshold, csv_path.name, name, previous_closes=previous_closes)
     payload["histKey"] = pf_history.history_key(hist)
     render_html(payload, out, hist)
     print(f"\n리포트 저장: {out.resolve()}")

@@ -167,8 +167,9 @@
   @keyframes flash-down { from { background: rgba(37, 125, 224, .35); } to { background: transparent; } }
   .flash-up { animation: flash-up 1.6s ease-out; }
   .flash-down { animation: flash-down 1.6s ease-out; }
-  .mv { font-size: 10px; margin-left: 3px; }
-  .mv.up { color: var(--buy); } .mv.down { color: var(--sell); }
+  .quote-up { color: var(--buy); }
+  .quote-down { color: var(--sell); }
+  .quote-arrow { font-size: 10px; margin-left: 3px; }
 
   @media (max-width: 800px) {
     .split { grid-template-columns: 1fr; }
@@ -290,10 +291,10 @@ function derive(d) {
   const cash = { name: (d.cash && d.cash.name) || "예수금",
                  amount: (d.cash && d.cash.amount) || 0, target: (d.cash && d.cash.target) || 0 };
   const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.target, qty: r.qty, price: r.price,
-                                   group: r.group || null }));
+                                   previousClose: r.previousClose, group: r.group || null }));
   list.forEach(r => { r.value = r.qty * r.price; });
   // 현금성: 리밸런싱 대상은 아니지만 현재가로 평가해 총평가액에 포함 (예수금처럼 목표 0)
-  const cashLike = (d.cashLike || []).map(r => ({ code: r.code, name: r.name, qty: r.qty, price: r.price,
+  const cashLike = (d.cashLike || []).map(r => ({ code: r.code, name: r.name, qty: r.qty, price: r.price, previousClose: r.previousClose,
                                                   value: r.qty * r.price }));
   const stockTotal = list.reduce((s, r) => s + r.value, 0);
   const cashLikeTotal = cashLike.reduce((s, r) => s + r.value, 0);
@@ -622,6 +623,15 @@ async function syncHistory(d) {
 }
 
 // ── render: table ───────────────────────────────────────────
+const closeText = r => Number.isFinite(r.previousClose) ? won(r.previousClose) : "—";
+function currentPrice(r) {
+  const price = won(r.price);
+  if (!Number.isFinite(r.previousClose) || r.price === r.previousClose) return price;
+  const up = r.price > r.previousClose;
+  const direction = up ? "상승" : "하락";
+  return `<span class="quote-${up ? "up" : "down"}">${price}<span class="quote-arrow" role="img" aria-label="전일종가 대비 ${direction}" title="전일종가 대비 ${direction}">${up ? "▲" : "▼"}</span></span>`;
+}
+
 const COLS = [
   { k: "target", h: "목표 비중", f: r => pct(r.target) },
   { k: "actual", h: "실제 비중", f: r => pct(r.actual) },
@@ -630,7 +640,8 @@ const COLS = [
   { k: "tradeAmt", h: "매매(금액)", f: r => signedWon(r.tradeAmt) },
   { k: "name", h: "종목명", f: r => `${esc(r.name)} <span class="sub">${esc(r.code)}</span>${grpChip(r)}`, cls: "l", sort: "name" },
   { k: "qty", h: "보유수량", f: r => editBox("qty", r.code, r.qty, r.code in pending.qty) },
-  { k: "price", h: "현재가", f: r => won(r.price) + (moved[r.code] ? `<span class="mv ${moved[r.code]}">${moved[r.code] === "up" ? "▲" : "▼"}</span>` : ""), flash: true },
+  { k: "price", h: "현재가", f: currentPrice, flash: true },
+  { k: "previousClose", h: "전일종가", f: closeText },
   { k: "value", h: "평가액", f: r => won(r.value), flash: true },
 ];
 
@@ -661,15 +672,15 @@ function renderTable(list) {
       <td></td><td></td><td></td><td></td><td></td>
       <td class="l">${esc(r.name)} <span class="sub">${esc(r.code)}</span><span class="grp" title="리밸런싱 대상은 아니지만 현재가로 평가해 총평가액에 포함 (예수금처럼 취급)">현금성</span></td>
       <td class="num">${editBox("qty", r.code, r.qty, r.code in pending.qty)}</td>
-      <td class="num${fl(r)}">${won(r.price)}</td><td class="num${fl(r)}">${won(r.value)}</td></tr>`).join("");
+      <td class="num${fl(r)}">${currentPrice(r)}</td><td class="num">${closeText(r)}</td><td class="num${fl(r)}">${won(r.value)}</td></tr>`).join("");
   const foot = `<tfoot>${cashLikeRows}
     <tr class="cash">
       <td></td><td></td><td></td><td></td><td></td>
-      <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td>
+      <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
     <tr class="total">
       <td class="num">${pct(sum("baseTarget"))}</td><td class="num">${pct(sum("actual"))}</td><td></td><td></td>
-      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금</span></td><td></td><td></td>
+      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금</span></td><td></td><td></td><td></td>
       <td class="num">${won(model.total)}</td></tr></tfoot>`;
   const tbl = document.getElementById("tbl");
   tbl.innerHTML = head + body + foot;

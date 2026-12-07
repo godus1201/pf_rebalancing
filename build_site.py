@@ -47,7 +47,7 @@ def main(argv=None) -> int:
         frames = {it["id"]: pf.load_portfolio(it["csv"], use_cash_for_rebalance=it["use_cash_for_rebalance"])
                   for it in registry}
         codes = list(dict.fromkeys(c for df in frames.values() for c in pf.price_codes(df)))
-        prices = pf.fetch_prices(codes, progress=False)
+        prices, previous_closes = pf.fetch_quotes(codes, progress=False)
         frames = {k: pf.resolve_linked_targets(df, prices) for k, df in frames.items()}   # 목표비중 연동
     except pf.PortfolioError as e:
         print(f"오류: {e}", file=sys.stderr)
@@ -74,7 +74,8 @@ def main(argv=None) -> int:
         except Exception as e:  # noqa: BLE001 — 지수 차트가 없어도 페이지는 만든다
             print(f"지수 계산 실패 [{it['name']}]: {e!r}", file=sys.stderr)
             hist = None
-        payload = pf.build_payload(calc, total, args.threshold, it["csv"].name, it["name"], it["id"], tabs)
+        payload = pf.build_payload(calc, total, args.threshold, it["csv"].name, it["name"], it["id"], tabs,
+                                   previous_closes=previous_closes)
         payload["histKey"] = pf_history.history_key(hist)
         payload["templateKey"] = pf.template_key()
         d = out / it["id"]

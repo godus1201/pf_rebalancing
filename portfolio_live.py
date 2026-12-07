@@ -43,6 +43,7 @@ class Hub:
         self.cond = threading.Condition()
         self.df = None                       # 최근에 읽은 CSV
         self.prices: dict[str, float] = {}   # 최근에 받은 현재가 (조회 실패 시 직전 값 유지)
+        self.previous_closes: dict[str, float] = {}
         self.payload: dict | None = None
         self.data_ver = 0
         self.status: dict = {"ok": False, "offline": True, "error": "첫 시세 조회 중…"}
@@ -65,15 +66,19 @@ class Hub:
             self.df = df
         return df
 
-    def update_price(self, code: str, value: float):
+    def update_price(self, code: str, value: float, close: float | None):
         with self.cond:
             self.prices[code] = value
+            if close is None:
+                self.previous_closes.pop(code, None)
+            else:
+                self.previous_closes[code] = close
         self.recompute()
 
     # 현재 df + prices 로 재계산, 바뀌었으면 전송
     def recompute(self) -> bool:
         with self.cond:
-            df, prices = self.df, dict(self.prices)
+            df, prices, previous_closes = self.df, dict(self.prices), dict(self.previous_closes)
         if df is None or not all(c in prices for c in pf.price_codes(df)):
             return False   # 아직 한 번도 시세를 못 받은 종목이 있으면 보류
         try:
@@ -82,7 +87,8 @@ class Hub:
         except pf.PortfolioError as e:
             self.set_status({"ok": False, "error": f"계산 오류 · {e}"})
             return False
-        payload = pf.build_payload(calc, total, self.threshold, self.csv_path.name, self.name)
+        payload = pf.build_payload(calc, total, self.threshold, self.csv_path.name, self.name,
+                                   previous_closes=previous_closes)
         payload["histKey"] = pf_history.history_key(self.history)
         sig = _signature(payload)
         with self.cond:
@@ -140,11 +146,11 @@ def poll_loop(hub: Hub, interval: float):
         names = dict(zip(df["종목코드"], df["종목명"]))
         failed: dict[str, str] = {}
         try:
-            for code, value, err in pf.iter_prices(pf.price_codes(df)):
+            for code, value, close, err in pf.iter_quotes(pf.price_codes(df)):
                 if err:
                     failed[code] = err
                 else:
-                    hub.update_price(code, value)
+                    hub.update_price(code, value, close)
         except Exception as e:  # noqa: BLE001 — 네트워크 등 예기치 못한 오류에도 루프 유지
             print(f"[{datetime.now():%H:%M:%S}] 예외: {e!r}", file=sys.stderr, flush=True)
             failed["*"] = "시세 조회 중 오류"
