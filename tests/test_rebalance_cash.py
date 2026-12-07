@@ -45,10 +45,12 @@ class RebalanceCashTests(unittest.TestCase):
         df = pf.load_portfolio(self.path)
         df.loc[df['종목코드'] != 'CASH', '보유수량'] = 0
         calc, _ = pf.compute(df, self.prices)
-        self.assertAlmostEqual(calc['매매금액'].sum(), 1440799)
+        cash = df.loc[df['종목코드'] == 'CASH', '보유수량'].item()
+        self.assertAlmostEqual(calc['매매금액'].sum(), cash)
 
     def test_accepted_weight_rounding_does_not_overspend_cash(self):
         df = pf.load_portfolio(self.path)
         df.loc[df['종목코드'] == '368590', '목표비중'] += 0.005
         calc, _ = pf.compute(df, self.prices)
-        self.assertAlmostEqual(calc['매매금액'].sum(), 1440799)
+        cash = df.loc[df['종목코드'] == 'CASH', '보유수량'].item()
+        self.assertAlmostEqual(calc['매매금액'].sum(), cash)
