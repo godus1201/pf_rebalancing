@@ -169,7 +169,7 @@
   .flash-down { animation: flash-down 1.6s ease-out; }
   .quote-up { color: var(--buy); }
   .quote-down { color: var(--sell); }
-  .quote-change { font-size: 10px; }
+
 
   @media (max-width: 800px) {
     .split { grid-template-columns: 1fr; }
@@ -242,9 +242,9 @@ const SIG = { buy: "매수", sell: "매도", hold: "유지" };
 // ── state ───────────────────────────────────────────────────
 const state = { key: "dev", dir: "desc" };   // 기본: 이격률 높은순
 
-// 이격률: 누를 때마다 높은순 ↔ 낮은순 (다른 정렬에서 넘어오면 높은순부터) · 종목명: 항상 ㄱ→ㅎ
+// 숫자 열: 높은순 ↔ 낮은순 · 종목명: 항상 ㄱ→ㅎ
 function sortBy(key) {
-  if (key === "dev") state.dir = state.key === "dev" && state.dir === "desc" ? "asc" : "desc";
+  if (key === "dev" || key === "change") state.dir = state.key === key && state.dir === "desc" ? "asc" : "desc";
   else state.dir = "asc";
   state.key = key;
   render();
@@ -262,11 +262,16 @@ let wMax = 1, wStep = 1;
 let prevPrice = {};        // code -> 직전 현재가
 let moved = {};            // code -> "up" | "down"  (이번 갱신에서 바뀐 종목)
 
-function sorted() {
+function sorted(list = rows) {
   const m = state.dir === "asc" ? 1 : -1;
   const devVal = r => r.dev == null ? Infinity : r.dev;   // 목표 0(편출)은 최상위 매도
-  return [...rows].sort((a, b) => {
+  return [...list].sort((a, b) => {
     if (state.key === "name") return m * a.name.localeCompare(b.name, "ko");
+    if (state.key === "change") {
+      const x = priceChange(a), y = priceChange(b);
+      if ((x == null) !== (y == null)) return x == null ? 1 : -1;
+      return m * (x - y) || a.name.localeCompare(b.name, "ko");
+    }
     const d = devVal(a) - devVal(b);
     return d !== 0 && !Number.isNaN(d) ? m * d : a.name.localeCompare(b.name, "ko");
   });
@@ -624,14 +629,23 @@ async function syncHistory(d) {
 
 // ── render: table ───────────────────────────────────────────
 const closeText = r => Number.isFinite(r.previousClose) ? won(r.previousClose) : "—";
+const priceChange = r => Number.isFinite(r.price) && Number.isFinite(r.previousClose) && r.previousClose > 0
+  ? (r.price - r.previousClose) / r.previousClose * 100 : null;
+const quoteClass = change => change > 0 ? "quote-up" : "quote-down";
 function currentPrice(r) {
   const price = won(r.price);
-  if (!Number.isFinite(r.previousClose) || r.previousClose <= 0 || r.price === r.previousClose) return price;
-  const up = r.price > r.previousClose;
+  const change = priceChange(r);
+  return change ? `<span class="${quoteClass(change)}">${price}</span>` : price;
+}
+function changeText(r) {
+  const change = priceChange(r);
+  if (change == null) return "—";
+  const percent = nf2.format(Math.abs(change));
+  if (change === 0) return `${percent}%`;
+  const up = change > 0;
   const direction = up ? "상승" : "하락";
-  const percent = nf2.format(Math.abs(r.price - r.previousClose) / r.previousClose * 100);
   const description = `전일종가 대비 ${percent}% ${direction}`;
-  return `<span class="quote-${up ? "up" : "down"}">${price}<span class="quote-change" role="img" aria-label="${description}" title="${description}">(${up ? "▲" : "▼"}${percent}%)</span></span>`;
+  return `<span class="${quoteClass(change)}" role="img" aria-label="${description}" title="${description}">${up ? "▲" : "▼"}${percent}%</span>`;
 }
 
 const COLS = [
@@ -643,6 +657,7 @@ const COLS = [
   { k: "name", h: "종목명", f: r => `${esc(r.name)} <span class="sub">${esc(r.code)}</span>${grpChip(r)}`, cls: "l", sort: "name" },
   { k: "qty", h: "보유수량", f: r => editBox("qty", r.code, r.qty, r.code in pending.qty) },
   { k: "price", h: "현재가", f: currentPrice, flash: true },
+  { k: "change", h: "등락률", f: changeText, sort: "change" },
   { k: "previousClose", h: "전일종가", f: closeText },
   { k: "value", h: "평가액", f: r => won(r.value), flash: true },
 ];
@@ -661,34 +676,46 @@ function renderTable(list) {
   if (isEditing()) { tableDirty = true; return; }   // 입력 중에는 그 칸을 지우지 않도록 보류
   tableDirty = false;
   const arrow = c => !c.sort ? "" :
-    `<span class="arrow">${state.key === c.sort ? (state.dir === "asc" ? "▲" : "▼") : c.sort === "dev" ? "↕" : "▲"}</span>`;
+    `<span class="arrow" aria-hidden="true">${state.key === c.sort ? (state.dir === "asc" ? "▲" : "▼") : c.sort === "name" ? "▲" : "↕"}</span>`;
+  const sortAttr = c => !c.sort ? "" : `data-sort="${c.sort}" tabindex="0" aria-sort="${state.key === c.sort ? (state.dir === "asc" ? "ascending" : "descending") : "none"}"`;
   const head = `<thead><tr>${COLS.map(c =>
-    `<th class="${c.cls === "l" ? "l " : ""}${c.sort ? "sortable" : ""}" ${c.sort ? `data-sort="${c.sort}"` : ""}>${c.h}${arrow(c)}</th>`).join("")}</tr></thead>`;
-  const body = `<tbody>${list.map(r => `<tr class="${r.signal}" data-i="${rows.indexOf(r)}">${COLS.map(c =>
-    `<td class="num ${c.cls || ""}${c.flash && moved[r.code] ? " flash-" + moved[r.code] : ""}">${c.f(r)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+    `<th class="${c.cls === "l" ? "l " : ""}${c.sort ? "sortable" : ""}" ${sortAttr(c)}>${c.h}${arrow(c)}</th>`).join("")}</tr></thead>`;
+  const stockRow = r => `<tr class="${r.signal}" data-i="${rows.indexOf(r)}">${COLS.map(c =>
+    `<td class="num ${c.cls || ""}${c.flash && moved[r.code] ? " flash-" + moved[r.code] : ""}">${c.f(r)}</td>`).join("")}</tr>`;
   const sum = k => rows.reduce((s, r) => s + r[k], 0);
   const c = model.cash;
   const fl = r => moved[r.code] ? " flash-" + moved[r.code] : "";
-  const cashLikeRows = model.cashLike.map(r => `
+  const cashLikeRow = r => `
     <tr class="cash">
       <td></td><td></td><td></td><td></td><td></td>
       <td class="l">${esc(r.name)} <span class="sub">${esc(r.code)}</span><span class="grp" title="리밸런싱 대상은 아니지만 현재가로 평가해 총평가액에 포함 (예수금처럼 취급)">현금성</span></td>
       <td class="num">${editBox("qty", r.code, r.qty, r.code in pending.qty)}</td>
-      <td class="num${fl(r)}">${currentPrice(r)}</td><td class="num">${closeText(r)}</td><td class="num${fl(r)}">${won(r.value)}</td></tr>`).join("");
+      <td class="num${fl(r)}">${currentPrice(r)}</td><td class="num">${changeText(r)}</td><td class="num">${closeText(r)}</td><td class="num${fl(r)}">${won(r.value)}</td></tr>`;
+  const sortCashLike = state.key === "change";
+  const cashLike = new Set(model.cashLike);
+  const bodyRows = sortCashLike ? sorted([...list, ...cashLike]) : list;
+  const body = `<tbody>${bodyRows.map(r => cashLike.has(r) ? cashLikeRow(r) : stockRow(r)).join("")}</tbody>`;
+  const cashLikeRows = sortCashLike ? "" : model.cashLike.map(cashLikeRow).join("");
   const foot = `<tfoot>${cashLikeRows}
     <tr class="cash">
       <td></td><td></td><td></td><td></td><td></td>
-      <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td><td></td>
+      <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
     <tr class="total">
       <td class="num">${pct(sum("baseTarget"))}</td><td class="num">${pct(sum("actual"))}</td><td></td><td></td>
-      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금</span></td><td></td><td></td><td></td>
+      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금</span></td><td></td><td></td><td></td><td></td>
       <td class="num">${won(model.total)}</td></tr></tfoot>`;
   const tbl = document.getElementById("tbl");
   tbl.innerHTML = head + body + foot;
-  tbl.querySelectorAll("th.sortable").forEach(th => th.addEventListener("click", () => {
-    sortBy(th.dataset.sort);
-  }));
+  tbl.querySelectorAll("th.sortable").forEach(th => {
+    th.addEventListener("click", () => sortBy(th.dataset.sort));
+    th.addEventListener("keydown", ev => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      sortBy(th.dataset.sort);
+      tbl.querySelector(`th[data-sort="${th.dataset.sort}"]`)?.focus();
+    });
+  });
 }
 
 // ── tooltip ─────────────────────────────────────────────────
