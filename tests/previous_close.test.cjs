@@ -36,14 +36,14 @@ test('previous close follows current price, and movement uses the close rather t
   const rows = Array.from(markup.matchAll(/<tr\b[^>]*>(.*?)<\/tr>/gs), m => m[1]);
   assert.equal(rows.length, 8);
   for (const row of rows) assert.equal((row.match(/<(?:th|td)\b/g) || []).length, 11);
-  assert.match(rows[1], /quote-up[^>]*>8233<\/span><\/td><td[^>]*><span class="quote-up"[^>]*>▲1\.23%<\/span><\/td><td[^>]*>8133<\/td>/);
-  assert.match(rows[2], /quote-down[^>]*>8033<\/span><\/td><td[^>]*><span class="quote-down"[^>]*>▼1\.23%<\/span><\/td><td[^>]*>8133<\/td>/);
+  assert.match(rows[1], /quote-up[^>]*>8233<\/span><\/td><td[^>]*><span class="quote-up"[^>]*>\+1\.23%<\/span><\/td><td[^>]*>8133<\/td>/);
+  assert.match(rows[2], /quote-down[^>]*>8033<\/span><\/td><td[^>]*><span class="quote-down"[^>]*>-1\.23%<\/span><\/td><td[^>]*>8133<\/td>/);
   assert.match(rows[1], /<td[^>]*flash-down[^>]*><span class="quote-up"/);
   assert.doesNotMatch(rows[3], /quote-(up|down)|[▲▼]/);
   assert.match(rows[3], />0\.00%<\/td>/);
   assert.doesNotMatch(rows[4], /quote-(up|down)|[▲▼]/);
   assert.match(rows[4], />—<\/td>/);
-  assert.match(rows[5], /quote-up[^>]*>110<\/span><\/td><td[^>]*><span class="quote-up"[^>]*>▲10\.00%<\/span><\/td><td[^>]*>100<\/td>/);
+  assert.match(rows[5], /quote-up[^>]*>110<\/span><\/td><td[^>]*><span class="quote-up"[^>]*>\+10\.00%<\/span><\/td><td[^>]*>100<\/td>/);
 });
 
 test('clicking the change header toggles numeric order and keeps unavailable changes last', () => {

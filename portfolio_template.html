@@ -645,7 +645,7 @@ function changeText(r) {
   const up = change > 0;
   const direction = up ? "상승" : "하락";
   const description = `전일종가 대비 ${percent}% ${direction}`;
-  return `<span class="${quoteClass(change)}" role="img" aria-label="${description}" title="${description}">${up ? "▲" : "▼"}${percent}%</span>`;
+  return `<span class="${quoteClass(change)}" role="img" aria-label="${description}" title="${description}">${up ? "+" : "-"}${percent}%</span>`;
 }
 
 const COLS = [
