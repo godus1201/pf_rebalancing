@@ -229,7 +229,8 @@ let DATA = /*__DATA__*/null;
 const MODE = /*__MODE__*/"file";
 const LIVE = MODE === "live";
 const PAGES = MODE === "pages";
-const LOCAL_KEY = "pf-edits:" + location.pathname;   // Pages 모드: 화면 수정값을 이 브라우저에 보관
+// Pages 모드: 화면 수정값을 이 브라우저에 보관 (포트폴리오 경로별로 따로)
+const localKey = () => "pf-edits:" + location.pathname;
 
 // ── formatters ──────────────────────────────────────────────
 const nf0 = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
@@ -798,14 +799,16 @@ function commit(inp) {
 function hasPending() { return pending.cash != null || Object.keys(pending.qty).length > 0; }
 function persistLocal() {
   try {
-    if (hasPending()) localStorage.setItem(LOCAL_KEY, JSON.stringify(pending));
-    else localStorage.removeItem(LOCAL_KEY);
+    if (hasPending()) localStorage.setItem(localKey(), JSON.stringify(pending));
+        else localStorage.removeItem(localKey());
   } catch (e) { /* 저장소 사용 불가 → 화면 계산만 */ }
   document.getElementById("resetLocal").hidden = !hasPending();
 }
 function loadLocal() {
+  pending.qty = {};
+  pending.cash = null;
   try {
-    const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null");
+    const saved = JSON.parse(localStorage.getItem(localKey()) || "null");
     if (saved) { Object.assign(pending.qty, saved.qty || {}); pending.cash = saved.cash ?? null; }
   } catch (e) { /* 무시 */ }
 }
@@ -866,15 +869,77 @@ function pfTarget(dir) {
   const tabs = DATA.portfolios || [];
   const i = tabs.findIndex(p => p.id === DATA.id);
   if (tabs.length < 2 || i < 0) return null;
-  const j = i + dir;                     // 첫/마지막에서는 넘어가지 않음
-  return j >= 0 && j < tabs.length ? tabs[j].id : null;
+  return tabs[(i + dir + tabs.length) % tabs.length].id;   // 끝에서 넘어가면 반대쪽 끝으로
 }
+
+let pfBusy = false;                       // 전환 중(데이터 요청·애니메이션)에는 다시 받지 않음
+const pfReduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// 다른 포트폴리오로 페이지를 새로 띄우지 않고 data.json · history.json 을 받아 갈아끼운다.
+// 왼쪽으로 밀면 다음(왼쪽으로 빠져나가 오른쪽에서 들어옴), 오른쪽으로 밀면 이전.
+async function pfShow(id, dir) {
+  if (pfBusy || id === DATA.id) return;
+  pfBusy = true;                                  // 요청 시작부터 잠그고, 실패/완료 시에만 푼다
+  const url = "../" + encodeURIComponent(id) + "/";
+  const fetchJson = async p => {
+    const res = await fetch(new URL(p, location.href), { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res.json();
+  };
+  let next, hist;
+  try {
+    [next, hist] = await Promise.all([
+      fetchJson(`../${encodeURIComponent(id)}/data.json`),
+      fetchJson(`../${encodeURIComponent(id)}/history.json`).catch(() => null),
+    ]);
+  } catch (e) {
+      pfBusy = false;
+      location.href = url;                  // 받지 못하면 기존 방식(전체 이동)으로
+      return;
+    }
+  const swap = () => {
+      const ae = document.activeElement;                       // 입력 중이면 먼저 확정/해제 (표가 옛 데이터로 남는 것 방지)
+      if (ae && ae.matches && ae.matches("#tbl input.edit")) ae.blur();
+      persistLocal();                                  // 현재 포트폴리오 수정값 저장 (현재 경로 키)
+    if (hist && hist.key === next.histKey) HISTORY = hist;
+    history.pushState({ pf: id }, "", url);           // 주소도 새 포트폴리오로 (새로고침해도 같은 화면)
+    loadLocal();                                     // 새 포트폴리오 수정값 복원
+    prevPrice = {};                                  // 전환 때 전 종목 상승/하락 플래시가 뜨지 않게
+    setData(next);                                   // 헤더 · 표 · 차트 갱신
+    document.getElementById("tip").style.display = "none";
+    window.scrollTo(0, 0);
+  };
+  const main = document.querySelector("main");
+  if (!main || pfReduceMotion()) { swap(); pfBusy = false; return; }
+
+  const outX = dir * -26, inX = dir * 26;
+  main.style.transition = "opacity .16s ease, transform .16s ease";
+  main.style.opacity = ".35";
+  main.style.transform = `translate3d(${outX}px, 0, 0)`;
+  setTimeout(() => {
+    swap();
+    // 새 콘텐츠를 반대편에서 시작해 계속 미끄러지는 느낌
+    main.style.transition = "none";
+    main.style.opacity = "1";
+    main.style.transform = `translate3d(${inX}px, 0, 0)`;
+    void main.offsetWidth;
+    main.style.transition = "opacity .24s ease, transform .24s cubic-bezier(.22,.61,.36,1)";
+    main.style.opacity = "1";
+    main.style.transform = "translate3d(0, 0, 0)";
+    setTimeout(() => {
+      main.style.transition = ""; main.style.opacity = ""; main.style.transform = "";
+      pfBusy = false;
+    }, 260);
+  }, 170);
+}
+function pfGo(id, dir) { pfShow(id, dir); }
 function pfStep(dir) {
   const id = pfTarget(dir);
   if (!id) return false;
-  location.href = "../" + encodeURIComponent(id) + "/";
+  pfGo(id, dir);
   return true;
 }
+window.addEventListener("popstate", () => location.reload());   // 뒤로/앞으로 가기는 해당 포트폴리오로 새로고침
 document.addEventListener("touchstart", e => {
   if (e.touches.length !== 1) { pfSwipe.active = false; return; }
   const t = e.touches[0];
