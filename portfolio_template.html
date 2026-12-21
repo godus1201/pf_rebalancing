@@ -182,6 +182,13 @@
   .quote-down { color: var(--sell); }
 
 
+  @media (max-width: 1150px) {
+    #tbl { font-size: 12px; }
+    #tbl th, #tbl td { padding-inline: 3px; }
+    #tbl th { white-space: normal; word-break: keep-all; }
+    #tbl td.l .sub { display: inline; white-space: normal; font-size: 11px; }
+    #tbl input.edit { padding-inline: 3px; }
+  }
   @media (max-width: 800px) {
     .split { grid-template-columns: 1fr; }
     .chart { grid-template-columns: 120px 1fr; }
