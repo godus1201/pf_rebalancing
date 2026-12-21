@@ -110,7 +110,10 @@
   /* table */
   .tbl-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+  th, td { padding: 8px clamp(3px, .55vw, 8px); text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+  #tbl th:last-child, #tbl td:last-child { width: 10ch; padding-inline: 3px; }
+  #tbl td.l { white-space: normal; overflow-wrap: anywhere; }
+  #tbl td.l .sub, #tbl td.l .grp { display: inline-block; white-space: nowrap; }
   th { color: var(--ink-2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
   th.l, td.l { text-align: left; }
   th.sortable { cursor: pointer; user-select: none; color: var(--ink); }
@@ -125,9 +128,9 @@
   tfoot tr.cash td { font-weight: 400; border-bottom: 1px solid var(--grid); }
   tfoot tr:first-child td { border-top: 1px solid var(--axis); }
   tfoot .sub { font-weight: 400; }
-  input.edit { width: 100px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
+  input.edit { width: 8ch; text-align: right; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
                background: transparent; border: 1px solid var(--axis); border-radius: 6px; padding: 3px 7px; }
-  input.edit.cash { width: 150px; }
+  input.edit.cash { width: 11ch; }
   input.edit:hover { border-color: var(--ink-2); }
   input.edit:focus { outline: 2px solid var(--sell); outline-offset: -1px; background: var(--surface); }
   input.edit.pending { border-style: dashed; border-color: var(--sell); }
@@ -150,6 +153,12 @@
   /* 모바일 스와이프 안내 */
   .pf-hint { margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
   .grp { flex: none; font-size: 11px; color: var(--ink-2); border: 1px solid var(--axis); border-radius: 4px; padding: 0 5px; margin-left: 4px; font-weight: 400; }
+  .grp.gold { color: #714900; background: #ffedac; border-color: #c79b28; }
+  .grp.domestic { color: #582591; background: #eee0ff; border-color: #a87bd4; }
+  @media (prefers-color-scheme: dark) {
+    .grp.gold { color: #ffe39a; background: #473208; border-color: #a87c22; }
+    .grp.domestic { color: #ead6ff; background: #3e2459; border-color: #9469bd; }
+  }
   #groupNote, #linkNote { margin: 2px 0 10px; }
 
   /* tooltip */
@@ -259,7 +268,7 @@ let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, 
               total: 0, stockTotal: 0, groups: {} };
 // 묶음은 매매를 한 번만 세도록 (묶음마다 첫 종목만 남김)
 const onePerGroup = list => { const seen = new Set(); return list.filter(r => !r.group || isLeadAllocatedGroup(r.group) || (!seen.has(r.group) && seen.add(r.group))); };
-const grpChip = r => r.group ? `<span class="grp" title="${esc(r.group)} 묶음: ${esc(model.groups[r.group].names.join(" + "))} 합계 목표 ${pct(model.groups[r.group].target)}">${esc(r.group)} 묶음</span>` : "";
+const grpChip = r => r.group ? `<span class="grp${r.group === "금" ? " gold" : r.group === "국내주식" ? " domestic" : ""}" title="${esc(r.group)} 묶음: ${esc(model.groups[r.group].names.join(" + "))} 합계 목표 ${pct(model.groups[r.group].target)}">${esc(r.group)} 묶음</span>` : "";
 let serverData = null;                    // 서버(또는 파일)에서 받은 원본
 const pending = { qty: {}, cash: null };  // 저장 요청 후 서버 반영 전까지 화면에 유지할 수정값
 let tableDirty = false;                   // 입력 중이라 표 다시 그리기를 미룬 상태
