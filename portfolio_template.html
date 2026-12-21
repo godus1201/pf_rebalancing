@@ -147,6 +147,8 @@
   .pf-nav .badge { font-size: 10px; padding: 0 5px; line-height: 16px; }
   .pf-nav .pf-sum { margin-left: auto; align-self: center; padding: 0 8px; font-size: 12px; color: var(--ink-2); }
   .pf-nav .pf-sum b { color: var(--ink); }
+  /* 모바일 스와이프 안내 */
+  .pf-hint { margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
   .grp { flex: none; font-size: 11px; color: var(--ink-2); border: 1px solid var(--axis); border-radius: 4px; padding: 0 5px; margin-left: 4px; font-weight: 400; }
   #groupNote, #linkNote { margin: 2px 0 10px; }
 
@@ -180,6 +182,7 @@
 <body>
 <main>
   <nav class="pf-nav seg" id="pfNav" aria-label="포트폴리오" hidden></nav>
+  <p class="pf-hint" id="pfSwipeHint" hidden>옆으로 넘기면 다음·이전 포트폴리오로 이동</p>
   <h1><span id="pfName"></span> <span class="h1-sub">포트폴리오 리밸런싱</span></h1>
   <div class="sub"><span id="meta"></span><span class="live" id="live" hidden><i class="dot"></i><span id="liveText"></span></span></div>
 
@@ -614,7 +617,7 @@ document.getElementById("rangeSeg").addEventListener("click", ev => {
   idxRange = b.dataset.r; renderIndex();
 });
 let resizeTimer;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderIndex, 120); });
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { renderIndex(); pfHintUpdate(); }, 120); });
 
 // 새 데이터에 이력 변경(날짜 바뀜 등)이 표시되면 history.json 을 다시 받음
 async function syncHistory(d) {
@@ -851,7 +854,72 @@ tbl.addEventListener("focusout", () => {
   setTimeout(() => { if (tableDirty && !isEditing()) renderTable(sorted()); }, 0);
 });
 
-// ── live (portfolio_live.py 로 열었을 때) ───────────────────
+// ── 모바일 스와이프: 옆/앞으로 넘겨 다음·이전 포트폴리오 ──
+// 표(.tbl-wrap)의 가로 스크롤과 수량 입력칸 위에서는 페이지가 넘어가지 않게 한다.
+const SWIPE_MIN_X = 45;          // 최소 가로 이동(px)
+const SWIPE_MAX_MS = 1200;       // 이보다 느린 제스처는 스크롤로 판단
+const SWIPE_DY_RATIO = 1.2;      // 세로 이동이 가로의 1/1.2보다 크면 스크롤로 판단
+const pfSwipe = { x: 0, y: 0, at: 0, excluded: false, active: false };
+const pfOnSwipeEdge = el => !!(el && el.closest && el.closest(".tbl-wrap, input.edit, textarea, select"));
+
+function pfTarget(dir) {
+  const tabs = DATA.portfolios || [];
+  const i = tabs.findIndex(p => p.id === DATA.id);
+  if (tabs.length < 2 || i < 0) return null;
+  const j = i + dir;                     // 첫/마지막에서는 넘어가지 않음
+  return j >= 0 && j < tabs.length ? tabs[j].id : null;
+}
+function pfStep(dir) {
+  const id = pfTarget(dir);
+  if (!id) return false;
+  location.href = "../" + encodeURIComponent(id) + "/";
+  return true;
+}
+document.addEventListener("touchstart", e => {
+  if (e.touches.length !== 1) { pfSwipe.active = false; return; }
+  const t = e.touches[0];
+  Object.assign(pfSwipe, { x: t.clientX, y: t.clientY, at: Date.now(), excluded: pfOnSwipeEdge(e.target), active: true });
+}, { passive: true });
+document.addEventListener("touchend", e => {
+  if (!pfSwipe.active) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - pfSwipe.x, dy = t.clientY - pfSwipe.y;
+  const dt = Date.now() - pfSwipe.at;
+  const excluded = pfSwipe.excluded;
+  pfSwipe.active = false;
+  if (!t || excluded) return;                                 // 표 스크롤 · 입력 중
+  if (Math.abs(dx) < SWIPE_MIN_X) return;                     // 짧은 움직임
+  if (Math.abs(dx) < Math.abs(dy) * SWIPE_DY_RATIO) return;   // 세로가 더 크면 스크롤
+  if (dt > SWIPE_MAX_MS) return;                              // 너무 느린 제스처
+  pfStep(dx < 0 ? 1 : -1);
+}, { passive: true });
+document.addEventListener("touchcancel", () => { pfSwipe.active = false; }, { passive: true });
+document.addEventListener("keydown", e => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const a = document.activeElement;
+  if (a && a.matches && (a.matches("input, textarea, select") || a.isContentEditable)) return;
+  if (!pfStep(e.key === "ArrowRight" ? 1 : -1)) e.preventDefault();
+});
+
+// 좁은 화면·터치 기기에서 처음 몇 초간 안내를 보여 준다
+let pfHintTimer = 0;
+function pfHintUpdate() {
+  const hint = document.getElementById("pfSwipeHint");
+  if (!hint) return;
+  const mq = window.matchMedia("(max-width: 800px), (pointer: coarse)");
+  const show = PAGES && mq.matches && (DATA.portfolios || []).length > 1;
+  if (show) {
+    if (hint.hidden) {
+      hint.hidden = false;
+      clearTimeout(pfHintTimer);
+      pfHintTimer = setTimeout(() => { hint.hidden = true; }, 7000);
+    }
+  } else {
+    hint.hidden = true;
+  }
+}
+
+// live (portfolio_live.py 로 열었을 때) ─────────────────
 function setStatus(st) {
   const el = document.getElementById("live");
   el.hidden = false;
@@ -875,7 +943,7 @@ function templateChanged(d) {
   return true;
 }
 if (PAGES) loadLocal();
-if (DATA) setData(DATA);
+if (DATA) { setData(DATA); pfHintUpdate(); }
 if (PAGES) {
   // GitHub Actions 가 장중 약 5분마다 data.json 을 새로 배포 → 1분마다 확인해서 바뀌면 화면 갱신
   const pagesStatus = (ok, msg) => setStatus(ok
