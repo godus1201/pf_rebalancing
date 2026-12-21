@@ -16,7 +16,7 @@ function render(rows) {
     pct: String, qty2: String, signedPct: String, signedWon: String, esc: String,
   };
   const state = html.slice(html.indexOf('const state ='), html.indexOf('// ── scales'));
-  const derive = html.slice(html.indexOf('function derive('), html.indexOf('function applyPending('));
+  const derive = html.slice(html.indexOf('const isLeadAllocatedGroup'), html.indexOf('function applyPending('));
   const render = html.slice(html.indexOf('// ── render: table'), html.indexOf('// ── tooltip'));
   vm.runInNewContext(state + derive + render + '\nfunction render() { renderTable(sorted()); }\nmodel = derive(input); rows = model.rows; globalThis.__modelRows = model.rows; renderTable(rows);', context);
   return { markup: tbl.innerHTML, modelRows: context.__modelRows };
@@ -47,12 +47,13 @@ test('합계는 화면에 표시된 목표·실제 비중 열의 합과 같다',
   assert.ok(Math.abs(actual - bodyActual) < 1e-6, `합계 실제 ${actual} != 열 합 ${bodyActual}`);
 });
 
-test('금 묶음의 목표·이격률 렌더링은 CSV 순서나 배분이 아니라 실제비중을 따른다', () => {
-  for (const [amount, initial, quantities] of [
-    [22.66, [20.4, 2.26], [3, 25]],
-    [15, [9.31, 4.19, 1.5], [2, 4, 12]],
+test('대표 배분 묶음의 목표·이격률 렌더링은 CSV 순서나 배분이 아니라 실제비중을 따른다', () => {
+  for (const [amount, initial, quantities, group] of [
+    [22.66, [20.4, 2.26], [3, 25], '금'],
+    [15, [9.31, 4.19, 1.5], [2, 4, 12], '금'],
+    [20, [15.57, 4.43], [5, 17], '국내주식'],
   ]) {
-    const rows = quantities.map((qty, i) => ({ code: `G${i}`, name: `금${i}`, group: '금', price: 100, qty, target: initial[i] }));
+    const rows = quantities.map((qty, i) => ({ code: `G${i}`, name: `${group}${i}`, group, price: 100, qty, target: initial[i] }));
     rows.push({ code: 'X', name: '기타', price: 100, qty: 100 - quantities.reduce((a, b) => a + b), target: 100 - amount });
     const { markup, modelRows } = render(rows);
     const lead = quantities.length - 1;
@@ -83,7 +84,7 @@ test('금 묶음의 대표 보유량을 넘는 매도는 분할 필요로 표시
   ]);
   assert.ok(Math.abs(modelRows[0].target + 5) < 1e-9);
   assert.equal(modelRows[0].dev, null);
-  assert.equal(modelRows[0].needsOtherGold, true);
+  assert.equal(modelRows[0].needsSplitTrade, true);
   assert.match(markup, /산정 불가/);
   assert.match(markup, /분할 필요/);
   assert.equal(modelRows[1].dev, 0);

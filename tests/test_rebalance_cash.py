@@ -32,7 +32,7 @@ class RebalanceCashTests(unittest.TestCase):
                 calc, total = pf.compute(df, prices)
                 payload = pf.build_payload(calc, total, 15, it['csv'].name)
                 self.assertTrue(payload['useCashForRebalance'])
-                trades = {(('group', r['group']) if r['group'] and r['group'] != '금' else ('code', r['code'])): r['tradeAmt']
+                trades = {(('group', r['group']) if r['group'] and r['group'] not in pf.LEAD_ALLOCATED_GROUPS else ('code', r['code'])): r['tradeAmt']
                           for r in payload['rows']}
                 self.assertAlmostEqual(sum(trades.values()), payload['cash']['amount'], places=4)
 

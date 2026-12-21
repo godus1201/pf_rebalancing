@@ -8,7 +8,7 @@
 예수금은 종목코드 CASH 행으로 적는다 (보유수량 = 금액(원), 목표비중은 보통 0).
     CASH,예수금,0,1500000
 묶음: 같은 묶음 이름을 적은 종목들은 목표비중 합계로 관리한다 (예: 금현물 + 국제금 = 22.66%).
-    금 묶음은 실제비중이 가장 큰 종목에 목표 차이와 묶음 매매금액을 반영한다.
+    금·국내주식 묶음은 실제비중이 가장 큰 종목에 목표 차이와 묶음 매매금액을 반영한다.
     다른 묶음의 이격률 · 매매금액은 묶음 전체 기준이다.
 목표출처: 목표비중을 다른 포트폴리오의 실제비중에 연동 (예: "shinhan-cma:449170+157450" = 두 종목 실제비중 합).
     목표출처가 있는 포트폴리오는 계산할 때마다 목표비중이 원본 포트폴리오의 현재 실제비중으로 바뀐다.
@@ -440,6 +440,9 @@ def _friendly(msg: str) -> str:
 # ──────────────────────────────────────────────────────────────
 # 계산
 # ──────────────────────────────────────────────────────────────
+LEAD_ALLOCATED_GROUPS = {"금", "국내주식"}
+
+
 def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, float]:
     df = df.copy()
     df["현재가"] = df["종목코드"].map({**prices, CASH_CODE: 1.0})
@@ -467,7 +470,7 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
         amount = ((target - actual) * base).where(invested)
         dev = (actual - target) / target.where(target > 0) * 100
     eff = target.copy()   # 표시할 목표비중
-    trade_dev = dev.copy()  # 매매 신호의 기준 (금 묶음의 표시 이격률과는 별도)
+    trade_dev = dev.copy()  # 매매 신호의 기준 (대표 배분 묶음의 표시 이격률과는 별도)
     grouped = df[invested & (df[GROUP_COLUMN] != "")]
     for group, idx in grouped.groupby(GROUP_COLUMN).groups.items():
         t_sum, a_sum = target[idx].sum(), actual[idx].sum()
@@ -477,7 +480,7 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
             group_dev = -group_amount / group_target * 100 if group_target > 0 else math.nan
         else:
             group_dev = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
-        if group == "금":
+        if group in LEAD_ALLOCATED_GROUPS:
             # 동률이면 입력 순서상 첫 종목을 대표로 사용한다 (브라우저와 동일).
             lead = current[idx].idxmax()
             eff[idx] = actual[idx]
@@ -506,7 +509,7 @@ def rebalance_summary(calc: pd.DataFrame, threshold: float) -> dict:
     st = calc[(calc["종목코드"] != CASH_CODE) & ~is_cash_like(calc)]
     seen, out = set(), {"buy": 0, "sell": 0}
     for g, d, a in zip(st[GROUP_COLUMN], st["매매기준이격률"], st["실제비중"]):
-        if g and g != "금":
+        if g and g not in LEAD_ALLOCATED_GROUPS:
             if g in seen:
                 continue
             seen.add(g)
@@ -552,16 +555,16 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
         rows.append({
             "code": r.종목코드,
             "name": r.종목명,
-            "target": _num(r.표시목표 if r.묶음 == "금" else r.목표비중),
+            "target": _num(r.표시목표 if r.묶음 in LEAD_ALLOCATED_GROUPS else r.목표비중),
             **({"configuredTarget": float(r.목표비중),
-                "needsOtherGold": bool(-r.매매금액 > r.평가액 + 1e-6)} if r.묶음 == "금" else {}),
+                "needsSplitTrade": bool(-r.매매금액 > r.평가액 + 1e-6)} if r.묶음 in LEAD_ALLOCATED_GROUPS else {}),
             "group": r.묶음 or None,
             "actual": _num(r.실제비중),
             "dev": _num(r.이격률),
             "tradeQty": _num(r.매매수량),
             "tradeAmt": _num(r.매매금액),
-            "qty": float(r.보유수량) if r.묶음 == "금" else _num(r.보유수량),
-            "price": float(r.현재가) if r.묶음 == "금" else _num(r.현재가),
+            "qty": float(r.보유수량) if r.묶음 in LEAD_ALLOCATED_GROUPS else _num(r.보유수량),
+            "price": float(r.현재가) if r.묶음 in LEAD_ALLOCATED_GROUPS else _num(r.현재가),
             "previousClose": _num(previous_closes.get(r.종목코드)),
             "value": _num(r.평가액),
             "signal": signal(r.매매기준이격률, r.실제비중, threshold),
@@ -617,7 +620,7 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
     for r in view.itertuples(index=False):
         mark = {"buy": "▲", "sell": "▼"}.get(signal(r.매매기준이격률, r.실제비중, threshold), " ")
         dev = ("산정 불가" if r.표시목표 < 0 else "목표0") if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
-        qty = "분할 필요" if r.묶음 == "금" and -r.매매금액 > r.평가액 + 1e-6 else f"{r.매매수량:.2f}"
+        qty = "분할 필요" if r.묶음 in LEAD_ALLOCATED_GROUPS and -r.매매금액 > r.평가액 + 1e-6 else f"{r.매매수량:.2f}"
         grp = f"  [{r.묶음} 묶음]" if r.묶음 else ""
         print(f"{mark:2}{r.표시목표:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{qty:>10}"
               f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}{grp}")

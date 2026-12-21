@@ -21,6 +21,21 @@ class GoldBundleTests(unittest.TestCase):
         self.assertGreater(b['tradeAmt'], 0)
         self.assertEqual(b['signal'], 'buy')
         self.assertEqual(pf.rebalance_summary(calc, 15)['buy'], 2)
+
+    def test_kb_cma_domestic_equity_keeps_its_twenty_percent_pool(self):
+        entry = next(it for it in pf.load_registry() if it['id'] == 'kb-cma')
+        frame = pf.load_portfolio(entry['csv'])
+        prices = dict.fromkeys(pf.price_codes(frame), 1000)
+        prices.update({'361580': 1000, '496080': 3000})
+        calc, total = pf.compute(frame, prices)
+        rows = pf.build_payload(calc, total, 15, 'kb-cma')['rows']
+        leader = max((r for r in rows if r['group'] == '국내주식'), key=lambda r: r['value'])
+        follower = next(r for r in rows if r['group'] == '국내주식' and r is not leader)
+        self.assertEqual(leader['code'], '496080')
+        self.assertEqual((follower['target'], follower['dev']), (follower['actual'], 0))
+        self.assertAlmostEqual(leader['target'], 20 - follower['actual'], places=5)
+        self.assertAlmostEqual(leader['dev'], (leader['actual'] - leader['target']) / leader['target'] * 100, places=4)
+
     def test_actual_weights_drive_gold_allocation_in_every_registered_portfolio(self):
         entries = pf.load_registry()
         frames = {it['id']: pf.load_portfolio(it['csv']) for it in entries}
@@ -56,7 +71,7 @@ class GoldBundleTests(unittest.TestCase):
                 expected = dict(buy=0, sell=0)
                 seen = set()
                 for r in rows:
-                    if r['group'] and r['group'] != '금':
+                    if r['group'] and r['group'] not in pf.LEAD_ALLOCATED_GROUPS:
                         if r['group'] in seen:
                             continue
                         seen.add(r['group'])

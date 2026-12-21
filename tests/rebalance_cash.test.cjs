@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'portfolio_template.html'), 'utf8');
-const derive = vm.runInNewContext('let T = 15; ' + html.slice(html.indexOf('function derive('), html.indexOf('function applyPending(')) + '; derive');
+const derive = vm.runInNewContext('let T = 15; ' + html.slice(html.indexOf('const isLeadAllocatedGroup'), html.indexOf('function applyPending(')) + '; derive');
 const rows = [{ code: 'A', target: 50, qty: 60, price: 10 }, { code: 'B', target: 50, qty: 40, price: 10 }];
 const totalTrade = model => model.rows.reduce((total, row) => total + row.tradeAmt, 0);
 
