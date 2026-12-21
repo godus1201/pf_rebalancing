@@ -257,7 +257,7 @@ let rows = [], T = 20;
 let model = { rows: [], cash: { amount: 0, target: 0, actual: 0, tradeAmt: 0 }, cashLike: [], cashLikeTotal: 0,
               total: 0, stockTotal: 0, groups: {} };
 // 묶음은 매매를 한 번만 세도록 (묶음마다 첫 종목만 남김)
-const onePerGroup = list => { const seen = new Set(); return list.filter(r => !r.group || (!seen.has(r.group) && seen.add(r.group))); };
+const onePerGroup = list => { const seen = new Set(); return list.filter(r => !r.group || r.group === "금" || (!seen.has(r.group) && seen.add(r.group))); };
 const grpChip = r => r.group ? `<span class="grp" title="${esc(r.group)} 묶음: ${esc(model.groups[r.group].names.join(" + "))} 합계 목표 ${pct(model.groups[r.group].target)}">${esc(r.group)} 묶음</span>` : "";
 let serverData = null;                    // 서버(또는 파일)에서 받은 원본
 const pending = { qty: {}, cash: null };  // 저장 요청 후 서버 반영 전까지 화면에 유지할 수정값
@@ -299,7 +299,7 @@ function computeScales() {
 function derive(d) {
   const cash = { name: (d.cash && d.cash.name) || "예수금",
                  amount: (d.cash && d.cash.amount) || 0, target: (d.cash && d.cash.target) || 0 };
-  const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.target, qty: r.qty, price: r.price,
+  const list = d.rows.map(r => ({ code: r.code, name: r.name, target: r.configuredTarget ?? r.target, qty: r.qty, price: r.price,
                                    previousClose: r.previousClose, group: r.group || null }));
   list.forEach(r => { r.value = r.qty * r.price; });
   // 현금성: 리밸런싱 대상은 아니지만 현재가로 평가해 총평가액에 포함 (예수금처럼 목표 0)
@@ -315,11 +315,28 @@ function derive(d) {
   const groups = {};
   for (const r of list) {
     r.actual = stockTotal > 0 ? r.value / stockTotal * 100 : 0;
-        if (!r.group) continue;
+    if (!r.group) continue;
     const g = groups[r.group] || (groups[r.group] = { target: 0, actual: 0, value: 0, names: [] });
     g.target += r.target; g.actual += r.actual; g.value += r.value; g.names.push(r.name);
+    if (r.group === "금" && (!g.lead || r.value > g.lead.value)) g.lead = r;
   }
   for (const r of list) {
+    if (r.group === "금") {
+      const gold = groups[r.group];
+      const lead = r === gold.lead;
+      r.target = lead ? gold.target - (gold.actual - r.actual) : r.actual;
+      r.dev = !lead ? 0 : r.target > 0 ? (r.actual - r.target) / r.target * 100 : null;
+      const poolValue = gold.target / 100 * (useCashForRebalance ? perWeight : stockTotal);
+      r.tradeAmt = lead ? poolValue - gold.value : 0;
+      r.tradeQty = r.price ? r.tradeAmt / r.price : 0;
+      r.needsOtherGold = lead && -r.tradeAmt > r.value + 1e-6;
+      const tradeDev = !lead ? 0 : useCashForRebalance
+        ? (poolValue > 0 ? -r.tradeAmt / poolValue * 100 : null)
+        : (gold.target > 0 ? (gold.actual - gold.target) / gold.target * 100 : null);
+      r.signal = tradeDev == null ? (gold.actual > 0 ? "sell" : "hold")
+               : tradeDev > T ? "sell" : tradeDev < -T ? "buy" : "hold";
+      continue;
+    }
       const g = r.group ? groups[r.group] : null;
       const a = r.actual / 100;
       // 묶음: 이격률 · 매매금액은 묶음 합계 기준. 목표 비중은 CSV 배분값 유지,
@@ -424,14 +441,15 @@ function renderHeader() {
   note.textContent = gNames.map(k => {
     const g = model.groups[k];
     return `${k} 묶음(${g.names.join(" + ")}): 합계 목표 ${pct(g.target)} · 실제 ${pct(g.actual)}`;
-  }).join(" / ") + (gNames.length ? " — 이격률 · 매매금액은 묶음 합계 기준, 매매는 어느 종목으로 해도 됩니다 (각 행의 목표 비중 = 묶음 내 배분 비중, 단독 기준 목표는 툴팁 참고)" : "");
+  }).join(" / ") + (model.groups["금"] ? " — 금 이격률은 종목 비중 기준이고, 매매 신호와 금액은 묶음 전체 기준입니다. 묶음 매매금액은 실제 비중이 가장 큰 종목에 표시합니다." : "") +
+    (gNames.some(k => k !== "금") ? " — 그 외 묶음은 어느 종목으로 매매해도 되며, 종목 단독 목표는 툴팁에서 볼 수 있습니다." : "");
   document.getElementById("tiles").innerHTML = `
     <div class="tile"><div class="label">총 평가액 (예수금 ${won(model.cash.amount)}원${model.cashLike.length ? ` · 현금성 ${won(model.cashLikeTotal)}원` : ""} 포함)</div><div class="value num">${won(model.total)}<small> 원</small></div></div>
     <div class="tile"><div class="label">종목 수</div><div class="value num">${rows.length}</div></div>
     <div class="tile"><div class="label">▲ 매수 대상 (이격률 &lt; −${T}%)</div><div class="value num">${n("buy")}<small> 종목 · ${signedWon(buyAmt)}원</small></div></div>
     <div class="tile"><div class="label">▼ 매도 대상 (이격률 &gt; +${T}%)</div><div class="value num">${n("sell")}<small> 종목 · ${signedWon(sellAmt)}원</small></div></div>`;
   document.getElementById("chartSub").textContent =
-    `막대 = 실제 비중(예수금${model.cashLike.length ? " · 현금성" : ""} 제외, 종목 평가액 ${won(model.stockTotal)}원 기준), 검은 선 = 목표 비중 · 색 = 이격률((현재 평가액 − 목표금액) / 목표금액) 기준 매수 · 매도 신호${model.useCashForRebalance ? " · 매매 목표금액에는 예수금 포함" : ""}`;
+    `막대 = 실제 비중(예수금${model.cashLike.length ? " · 현금성" : ""} 제외, 종목 평가액 ${won(model.stockTotal)}원 기준), 검은 선 = 목표 비중 · 색 = 매수 · 매도 신호${model.useCashForRebalance ? " · 매매 목표금액에는 예수금 포함" : ""}`;
   document.getElementById("legend").innerHTML = `
     <span><i class="sw" style="background:var(--buy)"></i>매수 (이격률 &lt; −${T}%)</span>
     <span><i class="sw" style="background:var(--sell)"></i>매도 (이격률 &gt; +${T}%)</span>
@@ -456,7 +474,7 @@ function renderChart(list) {
     const sig = r.signal;
     // weight bullet: actual bar + target tick
     const wBar = `<i class="bar pos ${sig}" style="left:0;width:${wx(r.actual)}%"></i>`;
-    const wTick = `<i class="tick" style="left:${wx(r.target)}%"></i>`;
+    const wTick = `<i class="tick" style="left:${wx(Math.max(0, r.target))}%"></i>`;
     const badge = sig === "hold" ? "" : `<span class="badge ${sig}">${sig === "buy" ? "▲ 매수" : "▼ 매도"}</span>`;
     html += `
       <div class="row ${sig}" data-i="${rows.indexOf(r)}">
@@ -652,11 +670,15 @@ function changeText(r) {
   return `<span class="${quoteClass(change)}" role="img" aria-label="${description}" title="${description}">${up ? "+" : "-"}${percent}%</span>`;
 }
 
+function deviationText(r) {
+  return r.group === "금" && r.target < 0 && r.dev == null ? "산정 불가" : signedPct(r.dev);
+}
+
 const COLS = [
   { k: "target", h: "목표 비중", f: r => pct(r.target) },
   { k: "actual", h: "실제 비중", f: r => pct(r.actual) },
-  { k: "dev", h: "이격률", f: r => signedPct(r.dev), cls: "dev", sort: "dev" },
-  { k: "tradeQty", h: "매매(수량)", f: r => qty2(r.tradeQty) },
+  { k: "dev", h: "이격률", f: deviationText, cls: "dev", sort: "dev" },
+  { k: "tradeQty", h: "매매(수량)", f: r => r.needsOtherGold ? '<abbr title="대표 종목만으로는 매도할 수 없어 다른 금 ETF도 조정해야 합니다.">분할 필요</abbr>' : qty2(r.tradeQty) },
   { k: "tradeAmt", h: "매매(금액)", f: r => signedWon(r.tradeAmt) },
   { k: "name", h: "종목명", f: r => `${esc(r.name)} <span class="sub">${esc(r.code)}</span>${grpChip(r)}`, cls: "l", sort: "name" },
   { k: "qty", h: "보유수량", f: r => editBox("qty", r.code, r.qty, r.code in pending.qty) },
@@ -705,9 +727,9 @@ function renderTable(list) {
       <td></td><td></td><td></td><td></td><td></td>
       <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
-    <tr class="total" title="묶음 행의 목표 비중은 묶음 내 배분 비중이고, 매매는 묶음 합계 기준입니다. 합계는 반올림 전 값의 합이라 표시된 자릿수를 그대로 더하면 0.01~0.02 차이가 날 수 있습니다.">
+    <tr class="total" title="합계는 반올림 전 값의 합이라 표시된 자릿수를 그대로 더하면 0.01~0.02 차이가 날 수 있습니다.">
           <td class="num">${pct(sum("target"))}</td><td class="num">${pct(sum("actual"))}</td><td></td><td></td>
-          <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금 · 묶음 목표는 배분 비중 · 합계는 반올림 전 기준</span></td><td></td><td></td><td></td><td></td>
+          <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금 · 합계는 반올림 전 기준</span></td><td></td><td></td><td></td><td></td>
       <td class="num">${won(model.total)}</td></tr></tfoot>`;
   const tbl = document.getElementById("tbl");
   tbl.innerHTML = head + body + foot;
@@ -729,9 +751,9 @@ function showTip(r, ev) {
   tip.innerHTML = `<b>${esc(r.name)} <span class="sub">${esc(r.code)}</span></b>` +
     kv("신호", SIG[r.signal]) + kv("목표 / 실제 비중", `${pct(r.target)} / ${pct(r.actual)}`) +
         (r.group ? kv(`${esc(r.group)} 묶음 목표 / 실제`, `${pct(model.groups[r.group].target)} / ${pct(model.groups[r.group].actual)}`) +
-              kv("이 종목 단독 기준", pct(r.soloTarget)) : "") +
-    kv("이격률", signedPct(r.dev)) + kv("매매수량", qty2(r.tradeQty) + "주") +
-    kv("매매금액", signedWon(r.tradeAmt) + "원") + kv("보유수량", nf0.format(r.qty) + "주") +
+              (r.group !== "금" ? kv("이 종목 단독 기준", pct(r.soloTarget)) : "") : "") +
+    kv("이격률", deviationText(r)) + kv("매매수량", r.needsOtherGold ? "다른 금 ETF와 분할 필요" : qty2(r.tradeQty) + "주") +
+    kv(r.group === "금" && r.tradeAmt !== 0 ? "금 묶음 매매금액" : "매매금액", signedWon(r.tradeAmt) + "원") + kv("보유수량", nf0.format(r.qty) + "주") +
     kv("현재가", won(r.price) + "원") + kv("평가액", won(r.value) + "원");
   tip.style.display = "block";
   moveTip(ev);

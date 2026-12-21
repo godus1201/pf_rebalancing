@@ -8,7 +8,8 @@
 예수금은 종목코드 CASH 행으로 적는다 (보유수량 = 금액(원), 목표비중은 보통 0).
     CASH,예수금,0,1500000
 묶음: 같은 묶음 이름을 적은 종목들은 목표비중 합계로 관리한다 (예: 금현물 + 국제금 = 22.66%).
-    묶음의 이격률 · 매매금액은 묶음 전체 기준이고, 매매는 그중 어느 종목으로 해도 된다.
+    금 묶음은 실제비중이 가장 큰 종목에 목표 차이와 묶음 매매금액을 반영한다.
+    다른 묶음의 이격률 · 매매금액은 묶음 전체 기준이다.
 목표출처: 목표비중을 다른 포트폴리오의 실제비중에 연동 (예: "shinhan-cma:449170+157450" = 두 종목 실제비중 합).
     목표출처가 있는 포트폴리오는 계산할 때마다 목표비중이 원본 포트폴리오의 현재 실제비중으로 바뀐다.
 구분=현금성: 리밸런싱 대상은 아니지만 보유 중인 상품 (예: 머니마켓 ETF). 현재가로 평가해 총평가액에 넣고
@@ -465,19 +466,34 @@ def compute(df: pd.DataFrame, prices: dict[str, float]) -> tuple[pd.DataFrame, f
     else:
         amount = ((target - actual) * base).where(invested)
         dev = (actual - target) / target.where(target > 0) * 100
-    eff = target.copy()   # 화면에 보여줄 목표비중 (묶음 종목은 아래에서 다시 계산)
-    # 묶음: 묶음 합계 기준으로 이격률 · 매매금액 계산 (매매는 묶음 안의 어느 종목으로 해도 됨)
-    grouped = df[(df[GROUP_COLUMN] != "") & (df["종목코드"] != CASH_CODE)]
-    for _, idx in grouped.groupby(GROUP_COLUMN).groups.items():
+    eff = target.copy()   # 표시할 목표비중
+    trade_dev = dev.copy()  # 매매 신호의 기준 (금 묶음의 표시 이격률과는 별도)
+    grouped = df[invested & (df[GROUP_COLUMN] != "")]
+    for group, idx in grouped.groupby(GROUP_COLUMN).groups.items():
         t_sum, a_sum = target[idx].sum(), actual[idx].sum()
+        group_target = t_sum * per_weight
+        group_amount = group_target - current[idx].sum()
         if use_cash:
-            group_target = t_sum * per_weight
-            amount[idx] = group_target - current[idx].sum()
-            dev[idx] = -amount[idx] / group_target * 100 if group_target > 0 else math.nan
+            group_dev = -group_amount / group_target * 100 if group_target > 0 else math.nan
         else:
-            amount[idx] = (t_sum - a_sum) * base
-            dev[idx] = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
-        eff[idx] = (t_sum - (a_sum - actual[idx])).clip(lower=0)   # 이 종목으로만 맞출 때의 목표
+            group_dev = (a_sum - t_sum) / t_sum * 100 if t_sum > 0 else math.nan
+        if group == "금":
+            # 동률이면 입력 순서상 첫 종목을 대표로 사용한다 (브라우저와 동일).
+            lead = current[idx].idxmax()
+            eff[idx] = actual[idx]
+            eff.at[lead] = t_sum - (a_sum - actual.at[lead])
+            dev[idx] = 0.0
+            lead_target = eff.at[lead]
+            dev.at[lead] = (actual.at[lead] - lead_target) / lead_target * 100 if lead_target > 0 else math.nan
+            amount[idx] = 0.0
+            amount.at[lead] = group_amount
+            trade_dev[idx] = 0.0
+            trade_dev.at[lead] = group_dev
+        else:
+            amount[idx] = group_amount
+            dev[idx] = trade_dev[idx] = group_dev
+            eff[idx] = (t_sum - (a_sum - actual[idx])).clip(lower=0)
+    df["매매기준이격률"] = trade_dev.where(invested)
     df["표시목표"] = eff * 100
     df["이격률"] = dev.where(invested)
     df["매매금액"] = amount
@@ -489,8 +505,8 @@ def rebalance_summary(calc: pd.DataFrame, threshold: float) -> dict:
     """리밸런싱이 필요한 종목 수 (묶음은 한 번만 셈) → 포트폴리오 탭 표시용"""
     st = calc[(calc["종목코드"] != CASH_CODE) & ~is_cash_like(calc)]
     seen, out = set(), {"buy": 0, "sell": 0}
-    for g, d, a in zip(st[GROUP_COLUMN], st["이격률"], st["실제비중"]):
-        if g:
+    for g, d, a in zip(st[GROUP_COLUMN], st["매매기준이격률"], st["실제비중"]):
+        if g and g != "금":
             if g in seen:
                 continue
             seen.add(g)
@@ -536,17 +552,19 @@ def build_payload(df: pd.DataFrame, total: float, threshold: float, source: str,
         rows.append({
             "code": r.종목코드,
             "name": r.종목명,
-            "target": _num(r.목표비중),          # CSV 목표비중 (화면에서 묶음 목표를 다시 계산)
+            "target": _num(r.표시목표 if r.묶음 == "금" else r.목표비중),
+            **({"configuredTarget": float(r.목표비중),
+                "needsOtherGold": bool(-r.매매금액 > r.평가액 + 1e-6)} if r.묶음 == "금" else {}),
             "group": r.묶음 or None,
             "actual": _num(r.실제비중),
             "dev": _num(r.이격률),
             "tradeQty": _num(r.매매수량),
             "tradeAmt": _num(r.매매금액),
-            "qty": _num(r.보유수량),
-            "price": _num(r.현재가),
+            "qty": float(r.보유수량) if r.묶음 == "금" else _num(r.보유수량),
+            "price": float(r.현재가) if r.묶음 == "금" else _num(r.현재가),
             "previousClose": _num(previous_closes.get(r.종목코드)),
             "value": _num(r.평가액),
-            "signal": signal(r.이격률, r.실제비중, threshold),
+            "signal": signal(r.매매기준이격률, r.실제비중, threshold),
         })
     return {
         "useCashForRebalance": df.attrs.get("use_cash_for_rebalance", False),
@@ -597,10 +615,11 @@ def print_table(df: pd.DataFrame, total: float, threshold: float) -> None:
     header = f"{'':2}{'목표':>7}{'실제':>8}{'이격률':>9}{'매매수량':>10}{'매매금액':>13}  {'현재가':>10}{'평가액':>13}  종목명"
     print(header)
     for r in view.itertuples(index=False):
-        mark = {"buy": "▲", "sell": "▼"}.get(signal(r.이격률, r.실제비중, threshold), " ")
-        dev = "목표0" if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
+        mark = {"buy": "▲", "sell": "▼"}.get(signal(r.매매기준이격률, r.실제비중, threshold), " ")
+        dev = ("산정 불가" if r.표시목표 < 0 else "목표0") if math.isnan(r.이격률) else f"{r.이격률:+.2f}%"
+        qty = "분할 필요" if r.묶음 == "금" and -r.매매금액 > r.평가액 + 1e-6 else f"{r.매매수량:.2f}"
         grp = f"  [{r.묶음} 묶음]" if r.묶음 else ""
-        print(f"{mark:2}{r.표시목표:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{r.매매수량:>10.2f}"
+        print(f"{mark:2}{r.표시목표:>6.2f}%{r.실제비중:>7.2f}%{dev:>9}{qty:>10}"
               f"{r.매매금액:>13,.0f}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}{grp}")
     for r in cl.itertuples(index=False):
         print(f"{'':2}{'':>7}{'':>8}{'':>9}{'':>10}{'':>13}  {r.현재가:>10,.0f}{r.평가액:>13,.0f}  {r.종목명}  [{CASH_LIKE}]")

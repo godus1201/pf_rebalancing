@@ -31,6 +31,27 @@ test('grouped trades spend the deposit only once per group', () => {
   assert.equal(model.rows[1].tradeAmt, 400);
 });
 
+test('gold follows the largest actual weight after a quantity edit and retains the configured pool', () => {
+  const input = { rows: [
+    { code: 'A', group: '금', target: 18, configuredTarget: 10, qty: 20, price: 10 },
+    { code: 'B', group: '금', target: 2, configuredTarget: 10, qty: 10, price: 10 },
+    { code: 'C', target: 80, qty: 70, price: 10 },
+  ], cash: { amount: 1000 }, useCashForRebalance: true };
+  let model = derive(input);
+  assert.equal(model.rows[0].target, 10);
+  assert.equal(model.rows[0].dev, 100);
+  assert.equal(model.rows[0].signal, 'buy'); // Funded trade direction can differ from the weight gap.
+  assert.equal(model.rows[1].dev, 0);
+  assert.ok(Math.abs(totalTrade(model) - input.cash.amount) < 1e-9);
+  input.rows[1].qty = 25;
+  model = derive(input);
+  assert.equal(model.rows[0].dev, 0);
+  assert.equal(model.rows[0].target, model.rows[0].actual);
+  assert.equal(model.rows[0].tradeAmt, 0);
+  assert.ok(Math.abs(model.rows[1].target + model.rows[0].target - 20) < 1e-9);
+  assert.ok(Math.abs(totalTrade(model) - input.cash.amount) < 1e-9);
+});
+
 test('legacy portfolios with zero holdings still show positive targets as underweight', () => {
   const model = derive({ rows: rows.map(row => ({ ...row, qty: 0 })), cash: { amount: 400 } });
   assert.equal(model.rows[0].dev, -100);
