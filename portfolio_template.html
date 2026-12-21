@@ -315,8 +315,7 @@ function derive(d) {
   const groups = {};
   for (const r of list) {
     r.actual = stockTotal > 0 ? r.value / stockTotal * 100 : 0;
-    r.baseTarget = r.target;                            // CSV 목표비중
-    if (!r.group) continue;
+        if (!r.group) continue;
     const g = groups[r.group] || (groups[r.group] = { target: 0, actual: 0, value: 0, names: [] });
     g.target += r.target; g.actual += r.actual; g.value += r.value; g.names.push(r.name);
   }
@@ -705,9 +704,9 @@ function renderTable(list) {
       <td></td><td></td><td></td><td></td><td></td>
       <td class="l">${esc(c.name)} <span class="sub">원 · ${model.useCashForRebalance ? "실제 비중에서 제외 · 매매금액 계산에 포함" : "비중 계산에서 제외"}</span></td><td></td><td></td><td></td><td></td>
       <td class="num">${editBox("cash", "CASH", c.amount, pending.cash != null)}</td></tr>
-    <tr class="total">
-      <td class="num">${pct(sum("baseTarget"))}</td><td class="num">${pct(sum("actual"))}</td><td></td><td></td>
-      <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금</span></td><td></td><td></td><td></td><td></td>
+    <tr class="total" title="묶음 종목의 목표 비중은 그 종목 단독으로 맞출 때의 목표라서, 묶음의 실제비중과 목표합이 다르면 목표 비중 합계가 100%와 달라질 수 있습니다. 합계는 반올림 전 값의 합이라 표시된 자릿수를 그대로 더하면 0.01~0.02 차이가 날 수 있습니다.">
+          <td class="num">${pct(sum("target"))}</td><td class="num">${pct(sum("actual"))}</td><td></td><td></td>
+          <td class="num">${signedWon(onePerGroup(rows).reduce((s, r) => s + r.tradeAmt, 0))}</td><td class="l">합계 <span class="sub">종목 ${won(model.stockTotal)}원 + ${model.cashLike.length ? "현금성 · " : ""}예수금 · 묶음 목표는 단독 기준 · 합계는 반올림 전 기준</span></td><td></td><td></td><td></td><td></td>
       <td class="num">${won(model.total)}</td></tr></tfoot>`;
   const tbl = document.getElementById("tbl");
   tbl.innerHTML = head + body + foot;
